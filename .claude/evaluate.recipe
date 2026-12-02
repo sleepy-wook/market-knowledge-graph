@@ -1,0 +1,5 @@
+# evaluate.recipe — 빠른 상시 체크만. 기능별 기준은 tests/ 아래 테스트로(이 한 줄이 덮음).
+# 아직 시작 안 한 과제의 테스트는 todo 표시로 기본 실행에서 빠진다(pyproject addopts).
+# 커밋 게이트는 시험 중단 중 → 커밋 전에 이 명령을 직접 실행해 결과로 확인한다.
+tests: uv run pytest -q
+lint: git diff --cached --name-only --diff-filter=ACM | grep -E '\.py$' | xargs -r uv run ruff check

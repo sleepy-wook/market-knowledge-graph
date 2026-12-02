@@ -1,0 +1,33 @@
+[project]
+name = "wook-ontology"
+version = "0.1.0"
+description = "내 AI가 쓰는 미국 기업 · 매크로 온톨로지 MCP (Postgres)"
+requires-python = ">=3.12"
+dependencies = [
+    "requests>=2.32",
+    "psycopg[binary]>=3.2",
+    "anthropic>=2.8.0",
+]
+
+[project.scripts]
+onto = "onto.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/onto"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]
+# 아직 시작 안 한 과제의 테스트는 todo 표시로 빼 둔다. 과제를 시작할 때 그 파일의 todo 줄을 지운다.
+addopts = "-m 'not todo'"
+markers = ["todo: 아직 시작 안 한 과제의 테스트(기본 실행에서 빠짐)"]
+
+[tool.ruff]
+line-length = 120
