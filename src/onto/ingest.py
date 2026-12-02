@@ -48,7 +48,9 @@ def add_company(conn, ticker: str, fetch, llm, since: date) -> dict:
     # 1. 티커 → cik (SEC 전체 목록)
     listed = json.loads(fetch(TICKERS_URL)).values()
     by_ticker = {c["ticker"].upper(): c for c in listed}
-    by_name = {name_key(c["title"]): c for c in listed}
+    by_name: dict[str, dict] = {}
+    for c in listed:  # 한 회사에 티커가 여럿이면(TSM, TSMWF) 목록에 먼저 나온 것이 주 티커
+        by_name.setdefault(name_key(c["title"]), c)
     if ticker.upper() not in by_ticker:
         raise ValueError(f"SEC 티커 목록에 없음: {ticker}")
     cik = by_ticker[ticker.upper()]["cik_str"]

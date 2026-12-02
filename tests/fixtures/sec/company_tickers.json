@@ -18,5 +18,10 @@
   "cik_str": 1046179,
   "ticker": "TSM",
   "title": "TAIWAN SEMICONDUCTOR MANUFACTURING CO LTD"
+ },
+ "7411": {
+  "cik_str": 1046179,
+  "ticker": "TSMWF",
+  "title": "TAIWAN SEMICONDUCTOR MANUFACTURING CO LTD"
  }
 }
