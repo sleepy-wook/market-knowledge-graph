@@ -7,12 +7,21 @@
 |---|---|---|---|
 | 0 뼈대 · 녹화 · 시험 | Claude (끝남) | pyproject, tests/, tests/fixtures/ | - |
 | 1 표 설계 | 사용자 (끝남 12-03) | sql/schema.sql | - |
-| 2 Postgres 설치 | 사용자(Claude 안내) | .env(ONTO_DSN · ONTO_TEST_DSN) | 둘 다 PostgreSQL 18(사용자 결정 12-02). 이 PC는 17을 지우고 18을 5432에, 운영은 집 서버(apt) + 매일 pg_dump |
+| 2 Postgres 설치 | 끝남: 이 PC는 사용자(12-02), 집 서버는 Claude(12-03) | .env | 둘 다 18. 서버는 로컬 소켓만(`postgresql:///onto`, 비밀번호 없음), 매일 03:30 pg_dump 7일 보관(`deploy/backup.sh`, 같은 디스크) |
 | 3 SEC 받기 · 읽기 · 넣기 | Claude (끝남 12-03) | sec.py, parse.py, ingest.py | - |
 | 4 고객 뽑기 · 인용 검증 | Claude (끝남 12-03) | extract.py, ingest.py | - |
-| 5 읽기 SQL + MCP 도구 | Claude: 읽기 SQL 끝남 12-03, MCP 남음(시험 먼저) | queries.py, MCP | - |
-| 6 서버 배포 · 폰 연결 | Claude | mcp.wookie.me와 같은 방식(GitHub 로그인 · 터널 · 커넥터), 주소는 따로 | - |
+| 5 읽기 SQL + MCP 도구 | Claude (끝남 12-03) | queries.py, mcp_server.py, test_mcp.py | - |
+| 6 서버 배포 · 폰 연결 | 진행 중: 코드 · DB · 실제 실행 끝남(12-03). 남은 것은 아래 '아침 할 일' | 서버 ~/wook-ontology(GitHub 없이 bundle로 복사), deploy/onto-mcp.service | - |
 SQL · 표 개념은 쉬운 예시로 설명하고, 파이썬은 Claude가 쓴 뒤 무엇을 했는지 짧게 설명.
+
+## 아침 할 일 (12-03 밤 작업 뒤)
+사용자:
+1. GitHub OAuth 앱 만들기: https://github.com/settings/applications/new
+   이름 `wook-ontology`, Homepage `https://옛 주소`, Callback `https://옛 주소/auth/callback` → Generate a new client secret
+2. 서버 `~/wook-ontology/.env`에 직접 세 줄 추가: `GITHUB_CLIENT_ID=…` · `GITHUB_CLIENT_SECRET=…` · `ONTO_MCP_BASE_URL=https://옛 주소`
+3. Claude에게 "넣었어"
+Claude: onto-mcp 서비스 설치 · 켜기 → 터널에 옛 주소(→127.0.0.1:8101) + DNS → 밖에서 로그인 없이 401인지 확인
+사용자: claude.ai 설정 → 커넥터 → 사용자 지정 커넥터 `https://옛 주소/mcp` → GitHub 로그인 → 폰에서 1 · 3 · 5번 질문(M6)
 
 ## 안 하는 것
 매크로 · 기억 쓰기 도구 · XBRL 재무 · GLEIF · TSMC 6-K · 뉴스, 체험판 웹 · 사무실 캐릭터, 옛 프로젝트 정리
