@@ -1,11 +1,9 @@
-"""과제 4: 10-K 큰 고객 뽑기와 인용 검증. 과제를 시작할 때 아래 pytestmark 줄을 지운다."""
+"""과제 4: 10-K 큰 고객 뽑기와 인용 검증."""
 
 import pytest
 from conftest import FX, make_llm
 
 from onto.extract import extract_customers, html_to_text, verify_quote
-
-pytestmark = pytest.mark.todo
 
 TSMC = "Taiwan Semiconductor Manufacturing Company Limited"
 

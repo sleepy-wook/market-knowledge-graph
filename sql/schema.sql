@@ -10,3 +10,60 @@
 --   (선택) 거절 기록: 인용 검증에 떨어진 사실도 남겨 두면 나중에 AI 품질을 볼 수 있다
 --
 -- 생각해 볼 것: 관계의 '같은 사실'은 무엇으로 판단하나(두 번째 실행에서 0줄이 되려면)?
+
+CREATE TABLE IF NOT EXISTS company (
+    cik    bigint PRIMARY KEY,   -- SEC 고유번호, 절대 안 바뀜
+    ticker text UNIQUE,          -- TSMC처럼 관계로만 생긴 회사는 비어 있을 수 있음
+    name   text NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS company_former_name (
+    cik        bigint NOT NULL REFERENCES company(cik),
+    name       text   NOT NULL,
+    valid_from date   NOT NULL,
+    valid_to   date,
+    PRIMARY KEY (cik, name)
+);
+
+CREATE TABLE IF NOT EXISTS filing (
+	accession	text PRIMARY KEY,
+	form		text NOT NULL,
+	filed		date NOT NULL,
+	items		text[] NOT NULL DEFAULT '{}',
+	document	text NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS filing_company (
+	accession	text NOT NULL REFERENCES filing(accession),
+	cik			bigint NOT NULL REFERENCES company(cik),
+	PRIMARY KEY (cik, accession)
+);
+
+CREATE TABLE IF NOT EXISTS insider_trade (
+	accession	text NOT NULL REFERENCES filing(accession),
+	seq			bigint NOT NULL, -- 순서대로 1씩 올라가는 로직
+	owner_name	text NOT NULL,
+	owner_cik	bigint NOT NULL,
+	title		text,
+	code		text NOT NULL,
+	shares		numeric NOT NULL,
+	price		numeric,
+	traded		date NOT NULL,
+	plan_10b5_1	boolean,
+	PRIMARY KEY (accession, seq)
+);
+
+CREATE TABLE IF NOT EXISTS relation (
+	cik			bigint NOT NULL REFERENCES company(cik),
+	relation	text NOT NULL CHECK (relation in ('has_customer', 'has_supplier', 'subsidiary_of')),
+	object_name	text,
+	object_cik	bigint REFERENCES company(cik),
+	fiscal_year	int NOT NULL,
+	share		text,
+	quote		text NOT NULL,
+	accession	text NOT NULL REFERENCES filing(accession),
+	visibility	text NOT NULL CHECK (visibility in ('private', 'public')),
+	extracted_at	timestamptz NOT NULL DEFAULT now(),
+	extracted_by	text NOT NULL,
+	UNIQUE NULLS NOT DISTINCT (cik, relation, object_name, fiscal_year, share, accession)
+);

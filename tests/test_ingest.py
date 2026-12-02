@@ -1,15 +1,13 @@
-"""과제 3 · 4 · 5: DB에 넣고 꺼내기. Postgres(ONTO_TEST_DSN)가 필요하다.
-과제 3 · 4를 끝내고 이 파일을 시작할 때 아래 pytestmark 줄을 지운다."""
+"""과제 3 · 4 · 5: DB에 넣고 꺼내기. Postgres(ONTO_TEST_DSN)가 필요하다."""
 
 from datetime import date
+from decimal import Decimal
 
 import pytest
 from conftest import make_llm
 
 from onto.ingest import add_company
 from onto.queries import find_company, insider_trades, recent_filings, relations
-
-pytestmark = pytest.mark.todo
 
 SINCE = date(2026, 11, 1)
 
@@ -37,11 +35,11 @@ def test_insider_trades(loaded):
     rows = insider_trades(db, "KLAC", since=SINCE)
     assert len(rows) == 9
     sale = rows[0]
-    assert (sale["owner"], sale["code"], sale["shares"], sale["price"], sale["plan_10b5_1"]) == (
+    assert (sale["owner_name"], sale["code"], sale["shares"], sale["price"], sale["plan_10b5_1"]) == (
         "WALLACE RICHARD P",
         "S",
-        72014.0,
-        149.02,
+        Decimal(72014),
+        Decimal("149.02"),
         True,
     )
     assert sum(r["code"] == "A" for r in rows) == 8

@@ -1,14 +1,12 @@
-"""과제 3: SEC 응답 읽기. 과제를 시작할 때 아래 pytestmark 줄을 지운다."""
+"""과제 3: SEC 응답 읽기."""
 
 import json
 from datetime import date
+from decimal import Decimal
 
-import pytest
 from conftest import FX
 
 from onto.parse import parse_form4, parse_submissions
-
-pytestmark = pytest.mark.todo
 
 WALLACE = "sec/form4_0001193125-26-458307.xml"
 
@@ -42,19 +40,28 @@ def test_form4_url_drops_viewer_prefix():
 def test_form4_ceo_sale():
     [t] = parse_form4((FX / WALLACE).read_bytes())
     assert t == {
-        "owner": "WALLACE RICHARD P",
+        "seq": 1,
+        "owner_name": "WALLACE RICHARD P",
+        "owner_cik": 1196898,
         "title": "President and CEO",
         "code": "S",
-        "shares": 72014.0,
-        "price": 149.02,
-        "date": date(2026, 11, 10),
+        "shares": Decimal(72014),
+        "price": Decimal("149.02"),
+        "traded": date(2026, 11, 10),
         "plan_10b5_1": True,
     }
 
 
 def test_form4_director_award():
     [t] = parse_form4((FX / "sec/form4_0001193125-26-449752.xml").read_bytes())
-    assert t["title"] == "Director" and t["code"] == "A" and t["price"] == 0.0 and t["plan_10b5_1"] is False
+    assert t["title"] == "Director" and t["code"] == "A" and t["plan_10b5_1"] is False
+    assert t["shares"] == Decimal("1669.003") and t["price"] == Decimal(0)
+
+
+def test_form4_missing_price_is_none_not_zero():
+    xml = (FX / WALLACE).read_bytes().replace(b"<value>149.02</value>", b"")
+    [t] = parse_form4(xml)
+    assert t["price"] is None
 
 
 def test_form4_old_layout_has_no_plan_flag():

@@ -2,17 +2,17 @@
 
 폰 Claude 앱에서 KLAC의 최근 공시(1) · 임원 매매(3) · 큰 고객(5)을 물으면 내 MCP가 출처 링크 달린 답을 돌려준다.
 
-## 역할 (사용자 결정 12-02: 핵심은 사용자, 잡일은 Claude)
+## 역할 (12-02: 핵심은 사용자 → 12-03 사용자 결정: 표 설계는 사용자, 파이썬은 Claude가 쓰고 설명)
 | 과제 | 누가 | 파일 | 시작할 때 |
 |---|---|---|---|
 | 0 뼈대 · 녹화 · 시험 | Claude (끝남) | pyproject, tests/, tests/fixtures/ | - |
-| 1 표 설계 | 사용자 | sql/schema.sql | 안내 주석을 읽고 표를 그려 Claude에게 리뷰 받기 |
-| 2 Postgres 설치 | 사용자(Claude 안내) | .env(ONTO_DSN · ONTO_TEST_DSN) | 개발은 이 PC, 운영은 집 서버 + 매일 pg_dump |
-| 3 SEC 받기 · 읽기 · 넣기 | 사용자 | sec.py, parse.py, ingest.py | test_parse.py의 todo 줄 지우기 |
-| 4 고객 뽑기 · 인용 검증 | 사용자 + Claude(프롬프트) | extract.py, ingest.py | test_extract.py의 todo 줄 지우기 |
-| 5 읽기 SQL + MCP 도구 | 사용자 SQL, Claude 틀 | queries.py, (MCP는 그때 Claude가 시험 먼저) | test_ingest.py의 todo 줄 지우기 |
+| 1 표 설계 | 사용자 (끝남 12-03) | sql/schema.sql | - |
+| 2 Postgres 설치 | 사용자(Claude 안내) | .env(ONTO_DSN · ONTO_TEST_DSN) | 둘 다 PostgreSQL 18(사용자 결정 12-02). 이 PC는 17을 지우고 18을 5432에, 운영은 집 서버(apt) + 매일 pg_dump |
+| 3 SEC 받기 · 읽기 · 넣기 | Claude (끝남 12-03) | sec.py, parse.py, ingest.py | - |
+| 4 고객 뽑기 · 인용 검증 | Claude (끝남 12-03) | extract.py, ingest.py | - |
+| 5 읽기 SQL + MCP 도구 | Claude: 읽기 SQL 끝남 12-03, MCP 남음(시험 먼저) | queries.py, MCP | - |
 | 6 서버 배포 · 폰 연결 | Claude | mcp.wookie.me와 같은 방식(GitHub 로그인 · 터널 · 커넥터), 주소는 따로 | - |
-막히면 Claude는 정답 코드 대신 힌트 → 그래도 막히면 함께 작성.
+SQL · 표 개념은 쉬운 예시로 설명하고, 파이썬은 Claude가 쓴 뒤 무엇을 했는지 짧게 설명.
 
 ## 안 하는 것
 매크로 · 기억 쓰기 도구 · XBRL 재무 · GLEIF · TSMC 6-K · 뉴스, 체험판 웹 · 사무실 캐릭터, 옛 프로젝트 정리

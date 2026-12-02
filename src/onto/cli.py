@@ -27,6 +27,7 @@ def claude_llm(model: str = LLM_MODEL):
         m = client.messages.create(model=model, max_tokens=4000, messages=[{"role": "user", "content": prompt}])
         return next(b.text for b in m.content if b.type == "text")
 
+    llm.model = model  # relation.extracted_by에 남는다
     return llm
 
 
@@ -48,7 +49,9 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit(f"{k}가 없다(.env). 값은 출력하지 않는다")
     with connect(os.environ["ONTO_DSN"]) as conn:
         apply_schema(conn)
-        stats = add_company(conn, args.ticker.upper(), SecClient(os.environ["SEC_USER_AGENT"]), claude_llm(), args.since)
+        stats = add_company(
+            conn, args.ticker.upper(), SecClient(os.environ["SEC_USER_AGENT"]), claude_llm(), args.since
+        )
     print(stats)
 
 
