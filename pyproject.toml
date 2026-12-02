@@ -7,10 +7,12 @@ dependencies = [
     "requests>=2.32",
     "psycopg[binary]>=3.2",
     "anthropic>=2.8.0",
+    "fastmcp>=4.1.2",
 ]
 
 [project.scripts]
 onto = "onto.cli:main"
+onto-mcp = "onto.mcp_server:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.6"]

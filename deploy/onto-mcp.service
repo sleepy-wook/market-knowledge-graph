@@ -1,0 +1,20 @@
+# /etc/systemd/system/onto-mcp.service
+# 온톨로지 MCP (claude.ai 커넥터 → 터널 → 127.0.0.1:8101)
+# 설치: sudo cp deploy/onto-mcp.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now onto-mcp
+# .env에 GITHUB_CLIENT_ID · GITHUB_CLIENT_SECRET · ONTO_MCP_BASE_URL · ONTO_ALLOWED_GITHUB_LOGIN이 없으면 켜지지 않는다.
+[Unit]
+Description=wook-ontology MCP
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=wook
+WorkingDirectory=/home/wook/wook-ontology
+ExecStart=/home/wook/wook-ontology/.venv/bin/onto-mcp
+Environment=PYTHONUNBUFFERED=1
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
