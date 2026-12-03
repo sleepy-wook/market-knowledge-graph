@@ -1,7 +1,7 @@
 """원인 사슬 타임라인: 지표 · 사건 · 주장을 넣고, 어느 날짜 기준으로든 '그날까지 알려진 것'만 읽는다.
 
   지표  FRED 공개 CSV(키 없음). 원자료는 EIA · BLS · 연준의 공공 자료
-  사건  연준 성명(fomc) · 물가 발표(cpi) · 손으로 넣은 사건(news: 제목 + 링크만)
+  사건  연준 성명(fomc) · 물가 발표(cpi) · 뉴스(news: 손으로 넣은 것과 news.py가 고른 것. 제목 + 링크만)
   주장  출처가 말한 "A → B". 연준 성명에서는 AI가 뽑되, 이미 있는 점끼리만 잇고 인용문이 원문에 그대로 있을 때만 받는다
 
 fetch(url) -> bytes, llm(prompt) -> str (테스트는 가짜를 넘긴다).
@@ -307,7 +307,7 @@ def read(conn, asof: date | None = None, since: date = START) -> dict:
             points = [[r["known"], r["value"]] for r in rows if r["period"] >= since]
         series.append({**s, "points": points})
     events = conn.execute(
-        "SELECT key, kind, happened, known, title, source, url, series_id AS series FROM event "
+        "SELECT key, kind, happened, known, title, source, url, series_id AS series, quote, via FROM event "
         "WHERE known <= %s AND happened >= %s ORDER BY happened, key",
         (asof, since),
     ).fetchall()

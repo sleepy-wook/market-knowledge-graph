@@ -1,4 +1,4 @@
-"""마일스톤 5: 그날의 그래프(A1~A5). Postgres(ONTO_TEST_DSN)가 필요하다.
+"""마일스톤 5 · 6: 그날의 그래프(A1~A5)와 회사 공시 속보(B1 · B2). Postgres(ONTO_TEST_DSN)가 필요하다.
 자료는 2026년치 실제 응답을 녹화한 것(지표 · 연준 성명 7건 · KLAC 공시)과 가짜 AI 답."""
 
 import os
@@ -28,9 +28,11 @@ def world(db, fake_fetch):
     return stats
 
 
-def at(db, day: str) -> tuple[dict, dict]:
+def at(db, day: str, filings: bool = False) -> tuple[dict, dict]:
+    """그날의 (점, 선). 회사 공시 속보 선은 filings일 때만 넣는다(앞 마일스톤 검사는 그것 없이 센다)."""
     g = graph.read(db, date.fromisoformat(day), today=TODAY)
-    return {n["id"]: n for n in g["nodes"]}, {(x["from"], x["to"], x["kind"]): x for x in g["links"]}
+    links = {(x["from"], x["to"], x["kind"]): x for x in g["links"] if x["kind"] != "filing" or filings}
+    return {n["id"]: n for n in g["nodes"]}, links
 
 
 def test_a1_later_nodes_and_links_are_absent(db, world):
@@ -88,6 +90,24 @@ def test_a4_company_links_need_a_known_target_and_a_real_quote(db, world):
     assert ("series:brent", KLAC, "exposure") not in links and ("series:dollar", KLAC, "exposure") in links
     customer = links[(TSM, KLAC, "customer")]
     assert customer["fiscal_year"] == 2026 and nodes[TSM]["type"] == "customer"
+
+
+def test_b1_b2_recent_8k_filings_sit_by_their_company(db, world):
+    earnings, vote = (
+        "filing:0000319201-26-000032",
+        "filing:0001193125-26-451824",
+    )  # 10-28 실적(2.02), 11-06 표결 + 기타(5.07, 8.01)
+    db.execute("INSERT INTO filing (accession, form, filed, items, document) VALUES "
+               "('0000000000-26-000001', '8-K', '2026-11-20', '{5.07,9.01}', 'x.htm')")  # fmt: skip
+    db.execute("INSERT INTO filing_company (accession, cik) VALUES ('0000000000-26-000001', 319201)")
+    nodes, links = at(db, "2026-12-03", filings=True)
+    assert nodes[earnings]["label"] == "KLAC 실적 발표" and nodes[vote]["label"] == "KLAC 기타 중요 사건"
+    assert nodes[earnings]["url"].startswith("https://www.sec.gov/Archives/edgar/data/319201/")
+    assert links[(earnings, KLAC, "filing")]["stated"] == date(2026, 10, 28)
+    assert "filing:0000000000-26-000001" not in nodes  # 표결과 첨부만 있는 공시
+    assert {n["date"] for n in nodes.values() if n["type"] == "filing"} == {date(2026, 10, 28), date(2026, 11, 6)}
+    nodes, _ = at(db, "2026-10-01", filings=True)  # 그 전으로 당기면 없고, 그때의 90일 안 공시가 보인다
+    assert earnings not in nodes and "filing:0000319201-26-000024" in nodes
 
 
 def test_a5_public_api(db, world):

@@ -1,8 +1,8 @@
 """그날의 그래프: 점, 그날 살아 있는 선, 점의 점수. 날짜를 바꾸면 그날까지 알려진 것만으로 다시 계산한다.
 
-점    지표 · 연준(회의마다가 아니라 하나) · 손으로 넣은 사건(최근 1년) · 회사 · 큰 고객
+점    지표 · 연준(회의마다가 아니라 하나) · 뉴스 사건(선이 있으면 1년, 없으면 30일) · 회사 · 큰 고객 · 회사 공시 속보(8-K, 90일)
 선    연준 선은 그날 기준 가장 최근에 읽은 성명이 말할 때만, 10-K 선(고객 · 영향받는 지표)은 그날 기준 최근 10-K 것만,
-      손으로 넣은 선은 남되 1년에 걸쳐 흐려진다
+      기사 · 사건 목록의 선은 남되 1년에 걸쳐 흐려진다
 점수  (연결 + 움직임 + 최근성) ÷ 3. 셋 다 0~1이고 세면 나오는 숫자다(AI가 매기지 않는다)
 """
 
@@ -16,7 +16,12 @@ BIG_MOVE = 3  # 평소 움직임의 이 배수면 움직임 1
 FULL_WEIGHT = 9  # 선 무게 합이 이만큼이면 연결 1(센 선 셋)
 RECENT_DAYS = 180  # 마지막 새 사실에서 이만큼 지나면 최근성 0
 FADE_DAYS, FADE_FLOOR = 365, 0.25  # 손으로 넣은 선이 흐려지는 기간과 바닥
-NEWS_DAYS = 365  # 손으로 넣은 사건이 그래프에 남는 기간
+NEWS_DAYS = 365  # 선이 있는 뉴스 사건이 그래프에 남는 기간
+LOOSE_DAYS = 30  # 선이 없는 뉴스 사건이 남는 기간
+FILING_DAYS = 90  # 회사 공시 속보(8-K)가 남는 기간
+# 8-K 항목 번호 → 점 이름(앞에 있는 것이 먼저). 주총 표결(5.07)과 첨부(9.01)만 있는 공시는 점이 되지 않는다
+FILING_ITEMS = {"2.02": "실적 발표", "2.01": "인수 · 매각", "1.01": "중요 계약", "5.02": "임원 교체"}
+FILING_SKIP = {"5.07", "9.01"}
 _EVER = date(1900, 1, 1)
 
 
@@ -55,7 +60,8 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
     """asof(기본: 오늘)의 그래프.
     {"asof", "first", "last", "nodes": [{"id", "type", "label", "score", "parts": {"links", "move", "recent"}, ...}],
      "links": [{"from", "to", "kind", "strength", "pull"(세기 × 흐림), "stated", "quote", "verified", "source", "url"}]}
-    type: indicator · fed · event · company · customer. kind: fed(성명) · article(손으로 넣음) · customer · exposure(10-K).
+    type: indicator · fed · event · company · customer · filing(8-K).
+    kind: fed(성명) · article(기사 · 사건 목록) · customer · exposure(10-K) · filing(이 회사의 공시).
     수량 · 금액 · 계좌는 나가지 않는다(계획은 '계획 있는 종목' 표시만)."""
     today = today or date.today()
     asof = min(asof or today, today)
@@ -89,8 +95,8 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
         own["fed"] = last["happened"]
     for ref, e in events.items():
         if e["kind"] == "news" and e["happened"] > asof - timedelta(days=NEWS_DAYS):
-            nodes[ref] = {"type": "event", "label": e["title"], "date": e["happened"],
-                          "source": e["source"], "url": e["url"]}  # fmt: skip
+            nodes[ref] = {"type": "event", "label": e["title"], "date": e["happened"], "source": e["source"],
+                          "url": e["url"], "quote": e["quote"], "via": e["via"]}  # fmt: skip
             own[ref] = e["happened"]
 
     # 점: 공시를 받은 회사(그날까지 공시가 하나라도 있는 회사). 끝나지 않은 계획이 있으면 표시
@@ -132,16 +138,22 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
         "ORDER BY happened DESC LIMIT 1",
         (asof,),
     ).fetchone()
+    statements = {e["url"] for e in fomc}
     for c in data["claims"]:
         strength = c["strength"] or (1 if c["kind"] == "mention" else 2)
-        if c["verified"]:
+        if c["url"] in statements:
             if read_one and c["url"] == read_one["url"]:
                 link(end(c["from"]), end(c["to"]), "fed", strength, strength, c["stated"], c["quote"], True,
                      c["source"], c["url"])  # fmt: skip
-        else:  # 손으로 넣은 선: 1년에 걸쳐 흐려진다
+        else:  # 기사 · 사건 목록의 선: 1년에 걸쳐 흐려진다(손으로 넣은 것은 원문과 대조하지 않았다: verified False)
             fade = max(FADE_FLOOR, 1 - (asof - c["stated"]).days / FADE_DAYS)
-            link(end(c["from"]), end(c["to"]), "article", strength, strength * fade, c["stated"], c["quote"], False,
-                 c["source"], c["url"])  # fmt: skip
+            link(end(c["from"]), end(c["to"]), "article", strength, strength * fade, c["stated"], c["quote"],
+                 c["verified"], c["source"], c["url"])  # fmt: skip
+    # 선이 없는 뉴스 사건은 LOOSE_DAYS만 남는다
+    tied = {x for a, b, _ in links for x in (a, b)}
+    for ref in [r for r, n in nodes.items() if n["type"] == "event"]:
+        if ref not in tied and nodes[ref]["date"] <= asof - timedelta(days=LOOSE_DAYS):
+            del nodes[ref]
 
     # 선: 10-K. 회사마다 그날 기준 가장 최근 10-K에서 뽑은 것만
     for table in ("relation", "exposure"):
@@ -172,6 +184,23 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
             link(who, end(f"company:{cik}"), "customer", 3, 3, r["filed"], r["quote"], True, "10-K",
                  archive_url(cik, r["accession"], r["document"]), share=r["share"], fiscal_year=r["fiscal_year"])  # fmt: skip
 
+    # 점과 선: 회사 공시 속보(8-K). 그날 기준 최근 FILING_DAYS일 것만, 낸 회사 곁에
+    for r in conn.execute(
+        "SELECT f.accession, f.filed, f.items, f.document, fc.cik, c.ticker, c.name FROM filing f "
+        "JOIN filing_company fc USING (accession) JOIN company c USING (cik) "
+        "WHERE f.form = '8-K' AND f.filed <= %s AND f.filed > %s ORDER BY f.filed, f.accession, fc.cik",
+        (asof, asof - timedelta(days=FILING_DAYS)),
+    ).fetchall():
+        company = f"company:{r['cik']}"
+        if company not in nodes or not set(r["items"]) - FILING_SKIP:
+            continue
+        what = next((v for k, v in FILING_ITEMS.items() if k in r["items"]), "기타 중요 사건")
+        ref, url = f"filing:{r['accession']}", archive_url(r["cik"], r["accession"], r["document"])
+        nodes[ref] = {"type": "filing", "label": f"{r['ticker'] or r['name']} {what}", "date": r["filed"],
+                      "source": "8-K", "url": url}  # fmt: skip
+        own[ref] = r["filed"]
+        link(ref, company, "filing", 1, 1, r["filed"], None, True, "8-K", url)
+
     # 날짜 막대의 왼쪽 끝: 지표 값이 있는 첫날(그 앞은 그릴 것이 없다)
     oldest = conn.execute("SELECT min(known) AS d FROM observation").fetchone()["d"]
 
@@ -192,7 +221,7 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
                 default=0.0,
             )  # fmt: skip
         else:
-            move = 0.0  # 회사: 가격을 다루지 않는다
+            move = 0.0  # 회사 · 고객 · 공시: 가격을 다루지 않는다
         facts = [x["stated"] for x in mine] + ([own[ref]] if ref in own else [])
         recent = max(0.0, 1 - (asof - max(facts)).days / RECENT_DAYS) if facts else 0.0
         n["parts"] = {"links": round(connected, 3), "move": round(move, 3), "recent": round(recent, 3)}

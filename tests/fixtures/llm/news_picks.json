@@ -1,0 +1,8 @@
+{"picks": [
+ {"quote": "An Iranian drone strikes the Crowne Plaza Hotel in Manama, Bahrain, which houses American embassy personnel.",
+  "category": "conflict", "title": "이란 드론, 바레인의 미 대사관 숙소 호텔 타격",
+  "links": [{"to": "brent", "strength": 3, "quote": "Oil prices surge after the strike."},
+            {"to": "gold", "strength": 2, "quote": "An Iranian drone strikes the Crowne Plaza Hotel"}]},
+ {"quote": "A person is injured in a drone strike on Duqm port in Oman.", "category": "sports", "title": "오만 두큼 항 드론 공격"},
+ {"quote": "Iran closes the Strait of Hormuz to all commercial shipping, officials say.", "category": "energy", "title": "이란, 호르무즈 해협 봉쇄"}
+]}

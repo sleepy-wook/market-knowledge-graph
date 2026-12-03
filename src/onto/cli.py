@@ -1,4 +1,4 @@
-"""명령줄: onto add KLAC [--since 2026-09-01] · onto flow-sync(지표 · 연준 성명 · 주장) · onto sync-kis(선택 부품: KIS 자동 기록)."""
+"""명령줄: onto add KLAC [--since 2026-09-01] · onto flow-sync(지표 · 연준 성명 · 주장) · onto news-sync(바깥 사건) · onto sync-kis(선택 부품: KIS 자동 기록)."""
 
 import argparse
 import os
@@ -47,6 +47,8 @@ def main(argv: list[str] | None = None) -> None:
     f.add_argument("--since", type=date.fromisoformat, help="이 날부터(기본 2022-01-01)")
     f.add_argument("--no-llm", action="store_true", help="주장 뽑기는 건너뛴다(AI 키 없이)")
     f.add_argument("--reread", action="store_true", help="읽은 성명도 다시 읽어 주장을 갈아 끼운다(AI 비용이 든다)")
+    w = sub.add_parser("news-sync", help="바깥 사건: 위키백과 '오늘의 사건' 목록에서 고른 줄을 사건으로 넣는다")
+    w.add_argument("--since", type=date.fromisoformat, help="이 날부터(기본 2026-01-01)")
     args = ap.parse_args(argv)
 
     load_env()
@@ -82,6 +84,18 @@ def main(argv: list[str] | None = None) -> None:
                 reread=args.reread,
             )
         print(f"{date.today()} flow-sync: {stats}")
+        return
+    if args.cmd == "news-sync":
+        from onto import news
+
+        if missing := [k for k in ("ONTO_DSN", "ANTHROPIC_API_KEY") if not os.environ.get(k)]:
+            raise SystemExit(f"{', '.join(missing)}가 없다(.env). 값은 출력하지 않는다")
+        with connect(os.environ["ONTO_DSN"]) as conn:
+            apply_schema(conn)
+            stats = news.sync(
+                conn, SecClient(None, per_second=1.0), claude_llm(), date.today(), since=args.since or news.START
+            )
+        print(f"{date.today()} news-sync: {stats}")
         return
     for k in ("SEC_USER_AGENT", "ANTHROPIC_API_KEY", "ONTO_DSN"):
         if not os.environ.get(k):

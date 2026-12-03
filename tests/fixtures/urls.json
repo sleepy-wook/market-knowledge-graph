@@ -28,5 +28,10 @@
  "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260617a.htm": "flow/fomc_20260617.html",
  "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260729a.htm": "flow/fomc_20260729.html",
  "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260916a.htm": "flow/fomc_20260916.html",
- "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261028a.htm": "flow/fomc_20261028.html"
+ "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261028a.htm": "flow/fomc_20261028.html",
+ "https://en.wikipedia.org/w/api.php?action=parse&page=Portal:Current_events/2026_March_1&prop=wikitext&format=json": "news/2026_March_1.json",
+ "https://en.wikipedia.org/w/api.php?action=parse&page=Portal:Current_events/2026_March_2&prop=wikitext&format=json": "news/2026_March_2.json",
+ "https://en.wikipedia.org/w/api.php?action=parse&page=Portal:Current_events/2026_March_3&prop=wikitext&format=json": "news/2026_March_3.json",
+ "https://en.wikipedia.org/w/api.php?action=parse&page=Portal:Current_events/2026_March_4&prop=wikitext&format=json": "news/2026_March_4.json",
+ "https://en.wikipedia.org/w/api.php?action=parse&page=Portal:Current_events/2026_March_5&prop=wikitext&format=json": "news/2026_March_5.json"
 }

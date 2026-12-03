@@ -99,8 +99,8 @@ body { display: flex; flex-direction: column; overflow: hidden; }
     <details><summary>점 목록</summary><div class="names" id="names"></div></details>
   </div>
   <div class="legend" aria-hidden="true">
-    <span style="--dot: #f4e9c9">지표</span><span style="--dot: #d9b25f">연준</span><span style="--dot: #f0907c">사건</span><span style="--dot: #7fa7d9">회사</span><span style="--dot: #9fb0cf">큰 고객</span>
-    <span class="line" style="--dot: #d9b25f">연준 성명</span><span class="line" style="--dot: #7fd3a4">10-K</span><span class="line" style="--dot: #7fa7d9">기사(대조 안 함)</span>
+    <span style="--dot: #f4e9c9">지표</span><span style="--dot: #d9b25f">연준</span><span style="--dot: #f0907c">사건</span><span style="--dot: #7fa7d9">회사</span><span style="--dot: #9fb0cf">큰 고객</span><span style="--dot: #c9a3e0">공시 속보</span>
+    <span class="line" style="--dot: #d9b25f">연준 성명</span><span class="line" style="--dot: #7fd3a4">10-K</span><span class="line" style="--dot: #7fa7d9">기사 · 사건 목록</span>
     <span class="note">점이 클수록 연결 · 움직임 · 최근성 점수가 높음</span>
   </div>
   <aside class="panel" id="panel" hidden aria-live="polite"></aside>
@@ -109,8 +109,8 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 <script>
 "use strict";
 const NS = "http://www.w3.org/2000/svg", DAY = 864e5;
-const COLOR = { indicator: "#f4e9c9", fed: "#d9b25f", event: "#f0907c", company: "#7fa7d9", customer: "#9fb0cf" };
-const LINE = { fed: "#d9b25f", exposure: "#7fd3a4", customer: "#9fb0cf", article: "#7fa7d9" };
+const COLOR = { indicator: "#f4e9c9", fed: "#d9b25f", event: "#f0907c", company: "#7fa7d9", customer: "#9fb0cf", filing: "#c9a3e0" };
+const LINE = { fed: "#d9b25f", exposure: "#7fd3a4", customer: "#9fb0cf", article: "#7fa7d9", filing: "#c9a3e0" };
 // 선의 세기: 문서가 얼마나 직접 말했나(AI가 고르고, 근거 문장이 원문에 있어야 받는다)
 const STRENGTH = { 3: "직접 원인이라고 말함", 2: "여러 원인 중 하나라고 말함", 1: "언급만 함" };
 const EXPOSED = { 3: "실적이 실제로 바뀌었다고 씀", 2: "영향받는다고 씀", 1: "일반 요인으로만 적음" };
@@ -186,10 +186,11 @@ function spark(points) {
 function linkItem(l, me, byId) {
   const other = l.from === me ? l.to : l.from, li = el("li");
   li.append(el("span", "meta", l.from === me ? "여기서 나가는 선" : "여기로 들어오는 선"), jump(other, byId.get(other).label));
-  const how = l.kind === "customer" ? `${l.fiscal_year} 회계연도 매출 비중, 공시 표현 "${l.share || "큰 고객"}"` : (l.kind === "exposure" ? EXPOSED : STRENGTH)[l.strength] + ` (세기 ${l.strength})`;
+  const how = l.kind === "customer" ? `${l.fiscal_year} 회계연도 매출 비중, 공시 표현 "${l.share || "큰 고객"}"`
+    : l.kind === "filing" ? "이 회사가 낸 공시" : (l.kind === "exposure" ? EXPOSED : STRENGTH)[l.strength] + ` (세기 ${l.strength})`;
   li.append(el("span", "meta", `${l.kind === "fed" ? "연준 성명" : l.source}, ${l.stated}: ${how}`));
   if (l.quote) li.append(el("blockquote", "", l.quote));
-  li.append(el("span", "meta", l.verified ? "인용문이 원문에 그대로 있는 것을 확인했습니다." : "손으로 넣은 연결입니다. 원문과 대조하지 않았습니다."));
+  if (l.kind !== "filing") li.append(el("span", "meta", l.verified ? "인용문이 원문에 그대로 있는 것을 확인했습니다." : "손으로 넣은 연결입니다. 원문과 대조하지 않았습니다."));
   li.append(source(l.url, (l.kind === "fed" ? "연준" : l.source) + " 원문 보기"));
   return li;
 }
@@ -210,7 +211,12 @@ function show(id) {
   } else if (n.type === "fed" || n.type === "event") {
     body.push(el("p", "sub", n.type === "fed" ? `가장 최근 결정, ${n.date}` : `사건, ${n.date}`));
     if (n.type === "fed") body.push(el("p", "big", n.title.replace("연준: ", "")));
+    if (n.quote) body.push(el("blockquote", "", n.quote));
     const p = el("p", "sub"); p.append(source(n.url, n.source + " 원문 보기")); body.push(p);
+    if (n.via) { const v = el("p", "sub"); v.append("위키백과 '오늘의 사건' 목록에서 고른 줄입니다. 제목은 AI가 우리말로 옮겼습니다. ", source(n.via, "그날 목록 보기")); body.push(v); }
+  } else if (n.type === "filing") {
+    body.push(el("p", "sub", `회사 공시 속보(8-K), ${n.date}`));
+    const p = el("p", "sub"); p.append(source(n.url, "SEC 원문 보기")); body.push(p);
   } else {
     body.push(el("p", "sub", n.type === "company" ? `${n.name}, 최근 공시 ${n.date}` : n.name ? "공시에 이름이 적힌 고객입니다." : "공시가 이름을 밝히지 않은 고객입니다."));
     if (n.plan) { const p = el("p", "sub"); const a = el("a", "", "내 계획이 있는 종목입니다. 계획 보기"); a.href = "/plans"; p.append(a); body.push(p); }
@@ -285,7 +291,7 @@ function apply(data, first) {
     keep.add(n.id);
     let t = tags.get(n.id);
     if (!t) { t = el("span"); stage.append(t); tags.set(n.id, t); }
-    t.className = "tag" + (n.type === "customer" ? " minor" : "") + (n.plan ? " plan" : "");
+    t.className = "tag" + (n.type === "customer" || n.type === "filing" ? " minor" : "") + (n.plan ? " plan" : "");
     t.replaceChildren(n.label.length > 16 ? n.label.slice(0, 15) + "…" : n.label);
     if (n.type === "indicator") t.append(el("small", "", fmt(n.value, n.unit)));
     return s;
@@ -320,10 +326,10 @@ function draw() {
     .cooldownTime(2500)
     .onNodeClick((n) => select(n.id, true))
     .onBackgroundClick(hide);
-  // 자리: 지표와 연준은 위에 한 줄(매크로는 전체 위에 있다), 회사는 왼쪽에 세로로, 사건은 오른쪽에. 큰 고객은 자리를 정하지 않고
+  // 자리: 지표와 연준은 위에 한 줄(매크로는 전체 위에 있다), 회사는 왼쪽에 세로로, 사건은 오른쪽에(여섯씩 여러 줄). 큰 고객과 공시 속보는 자리를 정하지 않고
   // 선이 자기 회사 곁으로 끌어 온다. 앞뒤(z)는 번갈아 어긋나게 두어 돌려 볼 깊이를 남긴다. 폰은 폭이 좁아 위 → 가운데 → 아래
   graph.d3Force("charge").strength(-220).distanceMax(500);
-  graph.d3Force("link").distance(45).strength((l) => (l.kind === "customer" ? 0.5 : 0));  // 자리가 정해진 점은 선이 끌지 않는다
+  graph.d3Force("link").distance(45).strength((l) => (l.kind === "customer" || l.kind === "filing" ? 0.5 : 0));  // 자리가 정해진 점은 선이 끌지 않는다
   let all = [], seat = new Map();
   const seats = (alpha) => {
     for (const n of all) {
@@ -336,11 +342,12 @@ function draw() {
     all = nodes; seat = new Map();
     const narrow = matchMedia("(max-width: 720px)").matches, z = (i) => (i % 2 ? 38 : -38);
     const row = (list, y, gap) => list.forEach((n, i) => seat.set(n.id, [(i - (list.length - 1) / 2) * gap, y + (narrow && i % 2 ? 34 : 0), z(i)]));
-    const column = (list, x) => list.forEach((n, i) => seat.set(n.id, [x, 50 - i * 62, z(i)]));
+    const column = (list, x, per = 99) => list.forEach((n, i) => seat.set(n.id, [x + Math.floor(i / per) * 85, 50 - (i % per) * 62, z(i)]));
     const of = (...types) => nodes.filter((n) => types.includes(n.type));
     row(of("indicator", "fed"), 150, narrow ? 42 : 75);
-    if (narrow) { row(of("company"), 0, 60); row(of("event"), -150, 80); }
-    else { column(of("company"), -190); column(of("event"), 220); }
+    const news = of("event").sort((a, b) => b.score - a.score);  // 점수 높은 사건이 안쪽 줄에
+    if (narrow) { row(of("company"), 0, 60); news.forEach((n, i) => seat.set(n.id, [((i % 4) - 1.5) * 70, -150 - Math.floor(i / 4) * 55, z(i)])); }
+    else { column(of("company"), -190); column(news, 220, 6); }
   };
   graph.d3Force("gravity", seats);
   // 화면에 맞추기: 자리가 대강 잡힌 뒤 한 번, 그리고 멈출 때마다. 손을 댔거나 점을 골랐으면 건드리지 않는다

@@ -168,3 +168,12 @@ CREATE TABLE IF NOT EXISTS exposure (
 	extracted_by	text NOT NULL,
 	PRIMARY KEY (cik, series_id, accession)
 );
+
+-- 마일스톤 6: 바깥 사건(위키백과 '오늘의 사건'에서 고른 줄). quote: 받은 날의 그 줄 원문, via: 그 줄이 있던 날짜 페이지
+ALTER TABLE event ADD COLUMN IF NOT EXISTS quote text;
+ALTER TABLE event ADD COLUMN IF NOT EXISTS via text;
+-- 이미 읽은 날(두 번 받지 않게)
+CREATE TABLE IF NOT EXISTS news_day (
+	day			date PRIMARY KEY,
+	read_at		date NOT NULL
+);
