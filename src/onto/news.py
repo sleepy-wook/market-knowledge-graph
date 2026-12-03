@@ -20,6 +20,8 @@ SETTLE = 2  # 이만큼(날) 지난 날까지만 받는다
 WEEK_CAP = 3
 API = "https://en.wikipedia.org/w/api.php?action=parse&page=Portal:Current_events/{page}&prop=wikitext&format=json"
 PAGE = "https://en.wikipedia.org/wiki/Portal:Current_events/{page}"
+# 위키백과는 이름표 없는 요청(requests 기본 이름표 포함)을 403으로 막고 "이름표를 달라"고 한다 → 하는 일을 적은 이름만(연락처 · 개인 정보 없음)
+USER_AGENT = "onto-news-sync/0.1 (reads Portal:Current_events once a day)"
 SOURCE = "위키백과 오늘의 사건"
 CATEGORIES = {
     "conflict": "war, armed attacks between states, sanctions",

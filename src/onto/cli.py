@@ -93,7 +93,7 @@ def main(argv: list[str] | None = None) -> None:
         with connect(os.environ["ONTO_DSN"]) as conn:
             apply_schema(conn)
             stats = news.sync(
-                conn, SecClient(None, per_second=1.0), claude_llm(), date.today(), since=args.since or news.START
+                conn, SecClient(news.USER_AGENT, per_second=1.0), claude_llm(), date.today(), since=args.since or news.START
             )
         print(f"{date.today()} news-sync: {stats}")
         return
