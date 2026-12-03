@@ -128,27 +128,37 @@ def build_server(dsn: str, fetch=None, **kwargs) -> FastMCP:
         )
 
     @mcp.tool
-    def record_trade(company: str, side: str, price: float, on: str | None = None, note: str | None = None) -> dict:
-        """실제로 샀다 · 팔았다를 적는다. side: 'buy'(기다림 → 보유) | 'sell'(보유 → 끝남). price: 체결가(달러).
-        on: 'YYYY-MM-DD'(기본 오늘). 한 계획에 한 번 사고 한 번 판다. 수량은 받지 않는다.
-        note는 공개 웹에 그대로 실린다: 수량 · 금액 · 계좌 정보를 적지 말 것."""
+    def record_trade(
+        company: str,
+        side: str,
+        price: float,
+        qty: float | None = None,
+        on: str | None = None,
+        note: str | None = None,
+    ) -> dict:
+        """실제로 샀다 · 팔았다를 체결마다 한 줄씩 적는다. side: 'buy' | 'sell'. price: 체결가(달러). on: 'YYYY-MM-DD'(기본 오늘).
+        나눠 사고 나눠 팔 수 있다. qty(수량, 주)를 주면 평균가와 비중이 계산되고, 일부만 팔면 보유로 남는다.
+        qty 없이 sell을 적으면 '다 팔았다'로 보고 계획이 끝난다.
+        qty는 비공개다(공개 웹에는 비중 %로만 나간다). note는 공개 웹에 그대로 실린다: 수량 · 금액 · 계좌 정보를 적지 말 것."""
         return write(
             company,
-            lambda conn, cik: {"status": plans.record_trade(conn, cik, side, price, on=_day(on), note=note)},
+            lambda conn, cik: {"status": plans.record_trade(conn, cik, side, price, qty=qty, on=_day(on), note=note)},
         )
 
     @mcp.tool
     def my_plans(status: str = "open") -> dict:
         """내 매매 계획과 기록. status: 'open'(기다림 waiting + 보유 holding, 기본) | 'closed'(끝남) | 'all'.
-        events: set 정함 · change 고침(changes에 {칸: [옛 값, 새 값]}) · buy · sell(price 체결가).
-        끝난 계획: return_pct 수익률 %, exit: target 익절가 이상 | stop 손절가 이하 | manual 그 사이."""
+        events: set 정함 · change 고침(changes에 {칸: [옛 값, 새 값]}) · buy · sell(price 체결가, qty 수량, weight 비중 %).
+        bought · sold: 평균 산 · 판 가격. shares: 남은 수량, remaining_pct: 남은 비중 %.
+        끝난 계획: return_pct 수익률 %, exit: target 익절가 이상 | stop 손절가 이하 | manual 그 사이.
+        qty · shares는 이 도구(로그인)에서만 보이고 공개 웹에는 나가지 않는다."""
         try:
             with connect(dsn) as conn:
-                return _plain({"plans": plans.list_plans(conn, status)})
+                return _plain({"plans": plans.list_plans(conn, status, private=True)})
         except ValueError as e:
             return {"plans": [], "error": str(e)}
 
-    # 공개 화면(로그인 없음): 읽기만. 수량 · 금액은 DB에 없어서 나갈 것이 없다
+    # 공개 화면(로그인 없음): 읽기만. 수량은 비중(%)으로만 나간다(list_plans의 private=False)
     @mcp.custom_route("/", methods=["GET"])
     async def home(request):
         from starlette.responses import HTMLResponse

@@ -55,6 +55,7 @@ h2 { font-size: 13px; font-weight: 600; color: var(--dim); letter-spacing: .04em
 ol.log { list-style: none; margin: 14px 0 0; padding: 0; border-top: 1px solid var(--line); }
 ol.log li { display: grid; grid-template-columns: 52px 1fr; gap: 8px; padding: 8px 0 0; font-size: 14px; }
 ol.log time { color: var(--dim); font-variant-numeric: tabular-nums; }
+ol.log .wt { margin-left: 8px; font-size: 12px; color: var(--dim); border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; }
 ol.log .note { display: block; color: var(--dim); overflow-wrap: anywhere; }
 .empty { color: var(--dim); border: 1px dashed var(--line); border-radius: 14px; padding: 28px; text-align: center; }
 footer { margin-top: 40px; color: var(--dim); font-size: 12px; border-top: 1px solid var(--line); padding-top: 14px; }
@@ -71,7 +72,7 @@ footer a { color: inherit; }
   <div class="counts" id="counts"></div>
   <div id="app"><p class="empty">불러오는 중</p></div>
   <footer>
-    <p>수량 · 금액 미공개. 개인 기록이며 투자 권유 아님.</p>
+    <p>수량 · 금액 미공개(나눠 산 것은 비중 %로만 표시). 개인 기록이며 투자 권유 아님.</p>
     <p>현재가 · 차트는 TradingView 위젯(미국 주식 약 15분 지연). 회사 자료 출처는 SEC EDGAR.</p>
     <p>계획과 기록은 Postgres에 저장, Claude 앱에서 MCP 도구로 적음.</p>
   </footer>
@@ -125,6 +126,8 @@ function eventLine(ev) {
   else if (ev.kind === "buy") text = "샀음 " + ev.price;
   else if (ev.kind === "sell") text = "팔았음 " + ev.price;
   body.append(el("span", "", text));
+  // 비중: 그 체결이 산 수량 전체에서 차지하는 몫(수량 자체는 서버가 내보내지 않는다)
+  if (ev.weight != null && ev.weight < 100) body.append(el("span", "wt", `${ev.kind === "buy" ? "비중" : "보유분의"} ${ev.weight}%`));
   if (ev.note && ev.kind !== "set") body.append(el("span", "note", ev.note));
   li.append(body);
   return li;
@@ -159,8 +162,12 @@ function card(p) {
   if (p.status !== "closed") c.append(quote(p.ticker));
   c.append(ladder(p));
   const s = +p.stop, e = +p.entry, t = +p.target;
-  if (s < e) c.append(el("div", "rr", `손익비 1 : ${((t - e) / (e - s)).toFixed(1)}` + (p.bought ? ` · 산 가격 ${p.bought}` : "")));
-  else if (p.bought) c.append(el("div", "rr", `산 가격 ${p.bought}`));
+  const split = p.events.filter((ev) => ev.kind === "buy").length > 1;
+  const facts = [];
+  if (s < e) facts.push(`손익비 1 : ${((t - e) / (e - s)).toFixed(1)}`);
+  if (p.bought) facts.push(`${split ? "평균 산 가격" : "산 가격"} ${p.bought}`);
+  if (p.remaining_pct != null && p.remaining_pct < 100) facts.push(`남은 비중 ${p.remaining_pct}%`);
+  if (facts.length) c.append(el("div", "rr", facts.join(" · ")));
   if (p.reason) c.append(el("p", "reason", p.reason));
   const log = el("ol", "log");
   [...p.events].reverse().forEach((ev) => log.append(eventLine(ev)));

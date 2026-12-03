@@ -68,7 +68,8 @@ CREATE TABLE IF NOT EXISTS relation (
 	UNIQUE NULLS NOT DISTINCT (cik, relation, object_name, fiscal_year, share, accession)
 );
 
--- 마일스톤 2: 내 매매 계획 장부. 수량 · 금액 칸은 일부러 없다(공개 화면에 샐 일이 없게).
+-- 마일스톤 2: 내 매매 계획 장부. 금액 칸은 없다. 수량(qty)은 12-03 밤 결정으로 기록 표에만 두고,
+-- 공개 화면에는 비중(%)으로만 나간다(수량 자체는 로그인한 도구에서만 보인다).
 -- 계획: 종목마다 '살아 있는' 한 줄. 예: KLAC · 진입 150 · 손절 135 · 익절 180 · 기다림
 CREATE TABLE IF NOT EXISTS trade_plan (
 	id		bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -98,3 +99,7 @@ CREATE TABLE IF NOT EXISTS trade_plan_event (
 	note		text,
 	CHECK ((kind in ('buy', 'sell')) = (price IS NOT NULL))
 );
+-- 나눠 사기 · 나눠 팔기(12-03 밤): 체결마다 한 줄. qty 수량(비공개), ref 증권사 주문번호(같은 체결을 두 번 적지 않게)
+ALTER TABLE trade_plan_event ADD COLUMN IF NOT EXISTS qty numeric CHECK (qty > 0);
+ALTER TABLE trade_plan_event ADD COLUMN IF NOT EXISTS ref text;
+CREATE UNIQUE INDEX IF NOT EXISTS trade_plan_event_ref ON trade_plan_event (plan_id, ref) WHERE ref IS NOT NULL;

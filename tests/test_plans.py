@@ -56,6 +56,8 @@ def test_p2_change_keeps_old_value(server):
         "changes": {"stop": ["135", "140"]},
         "price": None,
         "note": "추세 확인",
+        "weight": None,
+        "qty": None,
     }
     assert klac(server, stop=140)["result"] == "same" and len(only(server)["events"]) == 2  # 같은 값이면 기록 안 늘음
 
@@ -97,21 +99,42 @@ def test_p4_order_of_trades(server):
     klac(server, entry=150, stop=135, target=180)
     assert call(server, "record_trade", company="KLAC", side="sell", price=178)["ok"] is False  # 사기 전에 팔 수 없음
     call(server, "record_trade", company="KLAC", side="buy", price=151)
-    assert call(server, "record_trade", company="KLAC", side="buy", price=152)["ok"] is False  # 나눠 사기 없음
     assert klac(server, entry=149)["ok"] is False  # 산 뒤에는 진입가를 못 고침
     assert call(server, "set_plan", company="ZZZZ", entry=1, stop=0.5, target=2)["ok"] is False  # 없는 티커
 
 
+def trade(server, side, price, qty, on):
+    return call(server, "record_trade", company="KLAC", side=side, price=price, qty=qty, on=on)
+
+
+def test_p7_split_buys_and_sells(server):
+    """나눠 사고 나눠 팔기: 체결마다 한 줄, 평균가 · 비중, 다 팔아야 끝남."""
+    klac(server, entry=150, stop=135, target=180, on="2026-12-03")
+    trade(server, "buy", 150, 30, "2026-12-08")
+    assert trade(server, "buy", 160, 10, "2026-12-10")["status"] == "holding"  # 추가 매수
+    assert trade(server, "sell", 170, 20, "2026-12-15")["status"] == "holding"  # 일부만 팔면 보유 그대로
+    p = only(server)
+    assert (p["bought"], p["sold"], p["shares"], p["remaining_pct"], p["return_pct"]) == ("152.5", "170", "20", 50, None)
+    assert [(e["price"], e["qty"], e["weight"]) for e in p["events"][1:]] == [
+        ("150", "30", 75), ("160", "10", 25), ("170", "20", 50),
+    ]  # fmt: skip
+    assert trade(server, "sell", 180, 21, "2026-12-20")["ok"] is False  # 가진 것보다 많이 팔 수 없음
+    assert trade(server, "sell", 180, 20, "2026-12-20")["status"] == "closed"
+    p = only(server, "closed")
+    assert (p["sold"], p["return_pct"], p["shares"]) == ("175", "14.8", None)
+
+
 def test_p5_public_page_has_no_amounts(server):
     klac(server, entry=150, stop=135, target=180, reason="<b>굵게</b>", on="2026-12-03")
-    call(server, "record_trade", company="KLAC", side="buy", price=151, on="2026-12-08")
+    trade(server, "buy", 151, 40, "2026-12-08")
     web = TestClient(server.http_app())
     home = web.get("/")
     assert home.status_code == 200 and "text/html" in home.headers["content-type"]
     (p,) = web.get("/api/plans").json()["plans"]
     assert set(p) == {
         "ticker", "name", "entry", "stop", "target", "reason", "status", "created", "closed",
-        "bought", "sold", "return_pct", "exit", "events",
-    }  # fmt: skip
-    assert set(p["events"][0]) == {"happened", "kind", "changes", "price", "note"}
+        "bought", "sold", "remaining_pct", "return_pct", "exit", "events",
+    }  # fmt: skip  수량(shares)은 없다
+    assert set(p["events"][1]) == {"happened", "kind", "changes", "price", "note", "weight"}  # 수량(qty) 대신 비중
+    assert p["events"][1]["weight"] == 100 and "40" not in web.get("/api/plans").text
     assert web.post("/api/plans").status_code == 405  # 공개 주소로는 읽기만
