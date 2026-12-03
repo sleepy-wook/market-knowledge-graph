@@ -17,7 +17,8 @@ from onto.extract import _json, html_to_text, verify_quote
 
 START = date(2022, 1, 1)
 FRED_CSV = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={id}&cosd={since}"
-CPI_CALENDAR = "https://fred.stlouisfed.org/releases/calendar?rid=10&y={year}"  # rid 10 = 소비자물가 발표
+# rid 10 = 소비자물가 발표. 지난 발표일 전부(FRED 발표 달력은 지난해까지만 보여 준다)
+CPI_RELEASES = "https://alfred.stlouisfed.org/release/downloaddates?rid=10&ff=txt"
 FOMC_CALENDAR = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
 FOMC_URL = "https://www.federalreserve.gov/newsevents/pressreleases/monetary{ymd}a.htm"
 CPI_URL = "https://www.bls.gov/news.release/archives/cpi_{mdy}.htm"
@@ -32,7 +33,7 @@ SERIES = {
 }
 MONTHLY = {k for k, v in SERIES.items() if v[4]}
 
-_RELEASE_DAY = re.compile(r'font-weight: bold;">\w+ (\w+ \d{1,2}, \d{4})</span>')
+_RELEASE_DAY = re.compile(r"^(\d{4}-\d{2}-\d{2})\s*$", re.M)
 _STATEMENT = re.compile(r"pressreleases/monetary(\d{8})a\.htm")
 _DECISION = re.compile(
     r"decided to (maintain|keep|raise|lower) the target range for the federal funds rate"
@@ -70,9 +71,9 @@ def parse_csv(body: bytes) -> list[tuple[date, Decimal]]:
     return [(date.fromisoformat(d), Decimal(v)) for d, v in rows if v not in ("", ".")]
 
 
-def parse_release_days(html: str) -> list[date]:
-    """FRED 발표 일정 페이지 → 발표일들. 예: 'Friday April 10, 2026' → 2026-04-10"""
-    return sorted({datetime.strptime(s, "%B %d, %Y").date() for s in _RELEASE_DAY.findall(html)})
+def parse_release_days(text: str) -> list[date]:
+    """ALFRED 발표일 목록(한 줄에 날짜 하나) → 발표일들"""
+    return sorted({date.fromisoformat(s) for s in _RELEASE_DAY.findall(text)})
 
 
 def _frac(s: str) -> Decimal:
@@ -142,7 +143,10 @@ def _add_claim(conn, a, b, kind, stated, quote, verified, source, url, by=None) 
 def _add_event(conn, key, kind, happened, known, title, source, url, series_id=None) -> int:
     return conn.execute(
         "INSERT INTO event (key, kind, happened, known, title, source, url, series_id) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (key) DO NOTHING",
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (key) DO UPDATE "
+        "SET happened = EXCLUDED.happened, known = EXCLUDED.known, title = EXCLUDED.title, url = EXCLUDED.url "
+        "WHERE (event.happened, event.known, event.title, event.url) "
+        "IS DISTINCT FROM (EXCLUDED.happened, EXCLUDED.known, EXCLUDED.title, EXCLUDED.url)",
         (key, kind, happened, known, title, source, url, series_id),
     ).rowcount
 
@@ -162,14 +166,14 @@ def sync(conn, fetch, llm, today: date, since: date = START) -> dict:
     n = dict.fromkeys(("observations", "events", "claims", "rejected"), 0)
 
     # 1. 물가 발표일: 월간 값의 '알려진 날'(3월 물가 → 4월 10일)
-    releases: list[date] = []
-    for year in range(since.year, today.year + 1):
-        releases += parse_release_days(fetch(CPI_CALENDAR.format(year=year)).decode("utf-8", "replace"))
-    if not releases:
-        raise ValueError("물가 발표일을 하나도 못 읽었다(FRED 발표 일정 페이지 모양이 바뀌었을 수 있다)")
+    releases = parse_release_days(fetch(CPI_RELEASES).decode("utf-8", "replace"))
+    if not releases or releases[0] > since:
+        raise ValueError(f"물가 발표일이 {since}부터 있지 않다(ALFRED 발표일 목록 모양이 바뀌었을 수 있다)")
 
     def released(period: date) -> date | None:
-        return next((d for d in releases if (d.year, d.month) > (period.year, period.month)), None)
+        """그달 값이 나온 날: 뒤에 오는 첫 발표 달의 마지막 발표일(같은 달에 가중치 개정 같은 다른 발표가 앞서 있기도 하다)"""
+        later = [d for d in releases if (d.year, d.month) > (period.year, period.month)]
+        return max((d for d in later if (d.year, d.month) == (later[0].year, later[0].month)), default=None)
 
     # 2. 지표 값. 월간은 전년 대비를 내려고 13달 앞에서부터 받는다
     for sid, (fred, name, unit, source, monthly) in SERIES.items():
@@ -184,8 +188,8 @@ def sync(conn, fetch, llm, today: date, since: date = START) -> dict:
                 known = min(known, since)  # 범위 앞의 값은 전년 대비 계산용: 처음부터 알려진 것으로 둔다
             n["observations"] += conn.execute(
                 "INSERT INTO observation (series_id, period, value, known) VALUES (%s, %s, %s, %s) "
-                "ON CONFLICT (series_id, period) DO UPDATE SET value = EXCLUDED.value "
-                "WHERE observation.value <> EXCLUDED.value",
+                "ON CONFLICT (series_id, period) DO UPDATE SET value = EXCLUDED.value, known = EXCLUDED.known "
+                "WHERE (observation.value, observation.known) IS DISTINCT FROM (EXCLUDED.value, EXCLUDED.known)",
                 (sid, period, value, known),
             ).rowcount
 

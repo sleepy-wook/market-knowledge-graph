@@ -16,7 +16,7 @@
  "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS2&cosd=2026-01-01": "flow/DGS2.csv",
  "https://fred.stlouisfed.org/graph/fredgraph.csv?id=CPIAUCSL&cosd=2024-12-01": "flow/CPIAUCSL.csv",
  "https://fred.stlouisfed.org/graph/fredgraph.csv?id=CPIENGSL&cosd=2024-12-01": "flow/CPIENGSL.csv",
- "https://fred.stlouisfed.org/releases/calendar?rid=10&y=2026": "flow/cpi_calendar_2026.html",
+ "https://alfred.stlouisfed.org/release/downloaddates?rid=10&ff=txt": "flow/cpi_release_dates.txt",
  "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm": "flow/fomc_calendar.html",
  "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260128a.htm": "flow/fomc_20260128.html",
  "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260318a.htm": "flow/fomc_20260318.html",

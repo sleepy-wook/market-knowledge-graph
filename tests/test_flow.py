@@ -38,9 +38,8 @@ def test_parsers():
         == "인하"
     )
     assert flow.parse_decision("no decision here") is None
-    assert flow.parse_release_days('<span style="font-weight: bold;">Friday April 10, 2026</span>') == [
-        date(2026, 4, 10)
-    ]
+    listing = "Name  Real Time Start\nCPI  1949-03-24  2026-11-10\n\n2022-02-08\n2022-02-10\n"
+    assert flow.parse_release_days(listing) == [date(2022, 2, 8), date(2022, 2, 10)]
 
 
 def test_c1_later_facts_are_absent_as_of_a_date(db, chain):

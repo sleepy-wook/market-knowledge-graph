@@ -1,0 +1,52 @@
+-------------------------------------------------------------------------
+Release: Consumer Price Index
+Archival Federal Reserve Economic Data, Federal Reserve Bank of St. Louis
+Link: https://alfred.stlouisfed.org
+Help: https://alfred.stlouisfed.org/help
+This data may be copyrighted. Please refer to the Terms of Use:
+https://fred.stlouisfed.org/legal#fred-terms-faq
+File Created: 2026-12-03 7:28 AM CST
+-------------------------------------------------------------------------
+
+-------------------------------  ---------------  ----------
+Name                             Real Time Start  Period End
+Consumer Price Index             1949-03-24       2026-11-10
+
+Link
+http://www.bls.gov/cpi/          1949-03-24       2026-11-10
+
+2024-01-11
+2024-02-09
+2024-02-13
+2024-03-12
+2024-04-10
+2024-05-15
+2024-06-12
+2024-07-11
+2024-08-14
+2024-09-11
+2024-10-10
+2024-11-13
+2024-12-11
+2025-01-15
+2025-02-12
+2025-03-12
+2025-04-10
+2025-05-13
+2025-06-11
+2025-07-15
+2025-08-12
+2025-09-11
+2025-10-24
+2025-12-18
+2026-01-13
+2026-02-13
+2026-03-11
+2026-04-10
+2026-05-12
+2026-06-10
+2026-07-14
+2026-08-12
+2026-09-11
+2026-10-14
+2026-11-10
