@@ -1,4 +1,4 @@
-"""명령줄: onto add KLAC [--since 2026-09-01]. (뼈대: Claude)"""
+"""명령줄: onto add KLAC [--since 2026-09-01] · onto sync-kis(선택 부품: KIS로 샀다 · 팔았다 자동 기록)."""
 
 import argparse
 import os
@@ -41,9 +41,24 @@ def main(argv: list[str] | None = None) -> None:
     a = sub.add_parser("add", help="회사 하나를 넣는다")
     a.add_argument("ticker")
     a.add_argument("--since", type=date.fromisoformat, default=date.today() - timedelta(days=90))
+    k = sub.add_parser("sync-kis", help="KIS 잔고 · 체결로 매매 계획의 샀다 · 팔았다를 적는다(KIS 키가 있을 때만)")
+    k.add_argument("--dry-run", action="store_true", help="무엇을 적을지만 보여 주고 DB는 그대로 둔다")
     args = ap.parse_args(argv)
 
     load_env()
+    if args.cmd == "sync-kis":
+        from onto.kis import KisClient, sync
+
+        if not os.environ.get("ONTO_DSN"):
+            raise SystemExit("ONTO_DSN이 없다(.env)")
+        with connect(os.environ["ONTO_DSN"]) as conn:
+            apply_schema(conn)
+            done = sync(conn, KisClient.from_env(), date.today())
+            if args.dry_run:
+                conn.rollback()
+        head = f"{date.today()} sync-kis" + ("(dry-run, 적지 않음)" if args.dry_run else "")
+        print(f"{head}: " + ("; ".join(done) if done else "바뀐 것 없음"))
+        return
     for k in ("SEC_USER_AGENT", "ANTHROPIC_API_KEY", "ONTO_DSN"):
         if not os.environ.get(k):
             raise SystemExit(f"{k}가 없다(.env). 값은 출력하지 않는다")
