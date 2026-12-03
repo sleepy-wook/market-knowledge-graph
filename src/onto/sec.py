@@ -36,9 +36,12 @@ class SecClient:
     - 429·5xx면 잠깐 쉬고 몇 번 다시 시도, 404 등은 바로 오류
     """
 
-    def __init__(self, user_agent: str, per_second: float = 8.0, tries: int = 4):
+    def __init__(self, user_agent: str | None, per_second: float = 8.0, tries: int = 4):
+        """user_agent가 None이면 requests 기본 이름표(python-requests/x.y)를 그대로 보낸다."""
         self.session = requests.Session()
-        self.session.headers.update({"User-Agent": user_agent, "Accept-Encoding": "gzip, deflate"})
+        self.session.headers.update({"Accept-Encoding": "gzip, deflate"})
+        if user_agent:
+            self.session.headers["User-Agent"] = user_agent
         self.gap = 1.0 / per_second
         self.tries = tries
         self._last = 0.0

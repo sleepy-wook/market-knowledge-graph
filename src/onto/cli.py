@@ -68,7 +68,8 @@ def main(argv: list[str] | None = None) -> None:
         need = ("ONTO_DSN",) if args.no_llm else ("ONTO_DSN", "ANTHROPIC_API_KEY")
         if missing := [k for k in need if not os.environ.get(k)]:
             raise SystemExit(f"{', '.join(missing)}가 없다(.env). 값은 출력하지 않는다")
-        fetch = SecClient("wook-ontology/0.1 (personal research)", per_second=2.0)  # FRED · 연준: 연락처 없이 천천히
+        # FRED는 모르는 이름표를 끊는다(2026-12 확인) → 이름을 지어 붙이지 않고 requests 기본 이름표로, 천천히
+        fetch = SecClient(None, per_second=2.0)
         with connect(os.environ["ONTO_DSN"]) as conn:
             apply_schema(conn)
             stats = flow.sync(
