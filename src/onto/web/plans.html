@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>계획 · Wook stock</title>
+<meta name="description" content="미국 주식 매매 계획과 기록. 진입 · 손절 · 익절가를 먼저 적고, 바꾼 것과 결과를 그대로 남김.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/site.css">
+<style>
+.counts { display: flex; gap: 8px; flex-wrap: wrap; margin: 20px 0 0; }
+.counts span { border: 1px solid var(--line); border-radius: 999px; padding: 2px 12px; font-size: 13px; color: var(--dim); }
+.counts b { color: var(--ink); font-variant-numeric: tabular-nums; font-weight: 600; }
+.grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px; min-width: 0; }
+.head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.tk { font: 600 22px/1.2 var(--serif); letter-spacing: -.01em; }
+.nm { color: var(--dim); font-size: 13px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge { font-size: 13px; font-weight: 500; }
+.badge.waiting { color: var(--gold); } .badge.holding { color: var(--up); } .badge.closed { color: var(--dim); }
+.ret { font: 600 20px/1.2 var(--serif); font-variant-numeric: tabular-nums; }
+.pos { color: var(--up); } .neg { color: var(--down); }
+.tv { height: 150px; margin: 12px -6px 0; overflow: hidden; position: relative; }
+/* 가격 사다리: 막대 위아래로 표식을 둔다. 가운데 표식이 양 끝과 가까우면 위로 올려 글자가 겹치지 않게 한다 */
+.ladder { position: relative; height: 104px; margin: 14px 8px 0; }
+.ladder .bar { position: absolute; left: 0; right: 0; top: 48px; height: 8px; border-radius: 4px; background: var(--track); }
+.ladder .seg { position: absolute; top: 48px; height: 8px; }
+.ladder .seg.risk { background: var(--down-soft); } .ladder .seg.gain { background: var(--up-soft); }
+.mark { position: absolute; top: 42px; transform: translateX(-50%); text-align: center; white-space: nowrap; }
+.mark i { display: block; width: 3px; height: 20px; border-radius: 2px; margin: 0 auto 4px; background: currentColor; }
+.mark b { display: block; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink); line-height: 1.25; }
+.mark small { font-size: 13px; color: var(--dim); }
+.mark.stop { color: var(--down); } .mark.entry { color: var(--star); } .mark.target { color: var(--up); }
+.mark.first { transform: none; text-align: left; } .mark.first i { margin-left: 0; }
+.mark.last { transform: translateX(-100%); text-align: right; } .mark.last i { margin-right: 0; }
+.mark.up { top: auto; bottom: 42px; display: flex; flex-direction: column-reverse; }
+.mark.up i { margin: 4px auto 0; }
+.rr { font-size: 13px; color: var(--dim); margin: 2px 8px 0; }
+.reason { margin: 14px 0 0; padding: 10px 12px; border-left: 2px solid var(--gold); background: var(--sky); white-space: pre-wrap; overflow-wrap: anywhere; }
+ol.log { list-style: none; margin: 14px 0 0; padding: 0; border-top: 1px solid var(--line); }
+ol.log li { display: grid; grid-template-columns: 52px 1fr; gap: 8px; padding: 8px 0 0; font-size: 14px; }
+ol.log time { color: var(--dim); font-variant-numeric: tabular-nums; }
+ol.log .wt { margin-left: 10px; font-size: 13px; color: var(--gold); }
+ol.log .note { display: block; color: var(--dim); font-size: 13px; overflow-wrap: anywhere; }
+.empty { color: var(--dim); border: 1px dashed var(--line); border-radius: 10px; padding: 28px; text-align: center; }
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/">Wook stock</a>
+  <nav aria-label="페이지"><a href="/">온톨로지</a><a href="/plans" aria-current="page">계획</a><a href="/market">시장</a></nav>
+</header>
+<main class="page">
+  <h1>매매 계획과 기록</h1>
+  <p class="lede">진입 · 손절 · 익절가를 사기 전에 먼저 적고, 바꾼 것과 결과를 지우지 않고 남깁니다.</p>
+  <div class="counts" id="counts"></div>
+  <div id="app"><p class="empty">불러오는 중</p></div>
+  <footer class="note">
+    <p>수량과 금액은 공개하지 않습니다. 나눠 산 것은 비중(%)으로만 보입니다. 개인 기록이며 투자 권유가 아닙니다.</p>
+    <p>현재가와 차트는 TradingView 위젯입니다(미국 주식 약 15분 지연).</p>
+  </footer>
+</main>
+<script>
+"use strict";
+const STATUS = { holding: "보유 중", waiting: "기다리는 중", closed: "끝남" };
+const FIELD = { entry: "진입가", stop: "손절가", target: "익절가" };
+const EXIT = { target: "익절", stop: "손절", manual: "손으로 정리" };
+
+// 화면에 넣는 글은 모두 textContent로(사용자가 적은 이유 · 메모를 HTML로 해석하지 않는다)
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+const pct = (a, b) => { const v = (a / b - 1) * 100; return (v > 0 ? "+" : "") + v.toFixed(1) + "%"; };
+const md = (d) => d.slice(5).replace("-", ".");
+
+function ladder(p) {
+  const s = +p.stop, e = +p.entry, t = +p.target;
+  const lo = Math.min(s, e), span = t - lo || 1;
+  const x = (v) => ((v - lo) / span) * 100;
+  const box = el("div", "ladder");
+  box.append(el("div", "bar"));
+  const seg = (cls, a, b) => { const d = el("div", "seg " + cls); d.style.left = x(a) + "%"; d.style.width = x(b) - x(a) + "%"; box.append(d); };
+  if (s < e) seg("risk", s, e);
+  seg("gain", Math.max(s, e), t);
+  const mark = (cls, v, label, sub, edge) => {
+    const m = el("div", "mark " + cls + (edge ? " " + edge : ""));
+    m.style.left = x(v) + "%";
+    m.append(el("i"), el("b", "", String(v)), el("small", "", label + (sub ? " " + sub : "")));
+    box.append(m);
+  };
+  // 가운데 표식이 양 끝에서 28% 안쪽이면 막대 위로 올린다(폭이 좁은 폰에서도 글자가 겹치지 않게)
+  const mid = (v) => (x(v) < 28 || x(v) > 72 ? "up" : "");
+  // 손절이 진입 위로 올라간 경우(보유 중 수익 지키기)에도 왼쪽 끝이 가장 낮은 값
+  if (s <= e) { mark("stop", s, "손절", s < e ? pct(s, e) : "", "first"); if (s < e) mark("entry", e, "진입", "", mid(e)); }
+  else { mark("entry", e, "진입", "", "first"); mark("stop", s, "손절", pct(s, e), mid(s)); }
+  mark("target", t, "익절", pct(t, e), "last");
+  return box;
+}
+
+function eventLine(ev) {
+  const li = el("li");
+  li.append(el("time", "", md(ev.happened)));
+  const body = el("div");
+  let text = "";
+  if (ev.kind === "set") text = "계획 정함: " + ["entry", "stop", "target"].map((k) => FIELD[k].slice(0, 2) + " " + ev.changes[k][1]).join(", ");
+  else if (ev.kind === "change") text = Object.entries(ev.changes).map(([k, [a, b]]) => `${FIELD[k]} ${a} → ${b}`).join(", ");
+  else if (ev.kind === "buy") text = "샀음 " + ev.price;
+  else if (ev.kind === "sell") text = "팔았음 " + ev.price;
+  body.append(el("span", "", text));
+  // 비중: 그 체결이 산 수량 전체에서 차지하는 몫(수량 자체는 서버가 내보내지 않는다)
+  if (ev.weight != null && ev.weight < 100) body.append(el("span", "wt", `${ev.kind === "buy" ? "비중" : "보유분의"} ${ev.weight}%`));
+  if (ev.note && ev.kind !== "set") body.append(el("span", "note", ev.note));
+  li.append(body);
+  return li;
+}
+
+function quote(ticker) {
+  // TradingView 위젯: 방문자 브라우저가 직접 받는다(이 서버는 가격을 다루지 않음)
+  // 위젯이 제 높이를 스스로 키우므로 높이를 정한 바깥 상자에 가둔다
+  const box = el("div", "tv");
+  const wrap = el("div", "tradingview-widget-container");
+  box.append(wrap);
+  wrap.append(el("div", "tradingview-widget-container__widget"));
+  const s = document.createElement("script");
+  s.src = "https://s3.tradingview.com/external-embedding/embed-widget-mini-symbol-overview.js";
+  s.async = true;
+  s.text = JSON.stringify({ symbol: ticker, width: "100%", height: 150, locale: "kr", dateRange: "3M",
+    colorTheme: "dark", isTransparent: true, autosize: false, largeChartUrl: "" });
+  wrap.append(s);
+  return box;
+}
+
+function card(p) {
+  const c = el("article", "card");
+  const head = el("div", "head");
+  head.append(el("span", "tk", p.ticker), el("span", "nm", p.name));
+  if (p.return_pct != null) {
+    const v = +p.return_pct;
+    head.append(el("span", "ret " + (v >= 0 ? "pos" : "neg"), (v > 0 ? "+" : "") + p.return_pct + "%"));
+  }
+  head.append(el("span", "badge " + p.status, p.status === "closed" && p.exit ? EXIT[p.exit] : STATUS[p.status]));
+  c.append(head);
+  if (p.status !== "closed") c.append(quote(p.ticker));
+  c.append(ladder(p));
+  const s = +p.stop, e = +p.entry, t = +p.target;
+  const split = p.events.filter((ev) => ev.kind === "buy").length > 1;
+  const facts = [];
+  if (s < e) facts.push(`손익비 1 : ${((t - e) / (e - s)).toFixed(1)}`);
+  if (p.bought) facts.push(`${split ? "평균 산 가격" : "산 가격"} ${p.bought}`);
+  if (p.remaining_pct != null && p.remaining_pct < 100) facts.push(`남은 비중 ${p.remaining_pct}%`);
+  if (facts.length) c.append(el("div", "rr", facts.join(", ")));
+  if (p.reason) c.append(el("p", "reason", p.reason));
+  const log = el("ol", "log");
+  [...p.events].reverse().forEach((ev) => log.append(eventLine(ev)));
+  c.append(log);
+  return c;
+}
+
+async function main() {
+  const app = document.getElementById("app");
+  let plans;
+  try {
+    const r = await fetch("/api/plans");
+    if (!r.ok) throw new Error(r.status);
+    plans = (await r.json()).plans;
+  } catch (err) {
+    app.replaceChildren(el("p", "empty", "계획을 불러오지 못했습니다. 잠시 뒤 새로 고쳐 주세요."));
+    return;
+  }
+  const counts = document.getElementById("counts");
+  for (const k of ["holding", "waiting", "closed"]) {
+    const s = el("span", "", STATUS[k] + " ");
+    s.append(el("b", "", String(plans.filter((p) => p.status === k).length)));
+    counts.append(s);
+  }
+  app.replaceChildren();
+  if (!plans.length) { app.append(el("p", "empty", "아직 적은 계획이 없습니다.")); return; }
+  for (const k of ["holding", "waiting", "closed"]) {
+    const rows = plans.filter((p) => p.status === k);
+    if (!rows.length) continue;
+    app.append(el("h2", "", STATUS[k]));
+    const g = el("div", "grid");
+    rows.forEach((p) => g.append(card(p)));
+    app.append(g);
+  }
+}
+main();
+</script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-"""MCP 서버: 폰 Claude 앱이 부르는 도구(읽기 4개 + 매매 계획 3개)와 로그인 없는 공개 화면(/ · /api/plans).
+"""MCP 서버: 폰 Claude 앱이 부르는 도구(읽기 4개 + 매매 계획 3개)와 로그인 없는 공개 화면(/ · /plans · /market).
 
   claude.ai ──https──▶ (Cloudflare 터널) ──▶ 127.0.0.1:8101 (이 프로세스) ──▶ Postgres
 
@@ -29,7 +29,8 @@ INSTRUCTIONS = """미국 상장사 지식 그래프(SEC 공시 원문 기반). �
 답할 때 출처 url을 함께 보여 줄 것. 숫자는 문자열로 온다(정확한 10진수). 최신 뉴스는 이 도구가 아니라 웹 검색으로.
 매매 계획(set_plan · record_trade · my_plans)은 사용자가 정한 진입 · 손절 · 익절가를 받아 적는 장부다.
 가격을 대신 정하거나 사라 · 팔아라고 권하지 말 것. 계획을 물으면 기억이 아니라 my_plans로 읽을 것."""
-WEB = Path(__file__).parent / "web" / "index.html"
+WEB = Path(__file__).parent / "web"
+PAGES = {"/": "index.html", "/plans": "plans.html", "/market": "market.html", "/site.css": "site.css"}
 
 
 def _plain(v):
@@ -169,24 +170,35 @@ def build_server(dsn: str, fetch=None, web: bool = True, **kwargs) -> FastMCP:
 
 
 def _web_handlers(dsn: str) -> list:
-    """공개 화면(로그인 없음): 읽기만. 수량은 비중(%)으로만 나간다(list_plans의 private=False)."""
+    """공개 화면(로그인 없음): 읽기만. / 그래프 · /plans 계획 · /market 시장, 자료는 /api/graph · /api/plans.
+    /api/graph는 SEC에 공개된 사실만, /api/plans의 수량은 비중(%)으로만 나간다(list_plans의 private=False)."""
+    from starlette.concurrency import run_in_threadpool
+    from starlette.responses import JSONResponse, Response
 
-    async def home(request):
-        from starlette.responses import HTMLResponse
+    def page(name: str):
+        kind = "text/css" if name.endswith(".css") else "text/html"
 
-        return HTMLResponse(WEB.read_text(encoding="utf-8"), headers={"Cache-Control": "no-cache"})
+        async def serve(request):
+            body = (WEB / name).read_text(encoding="utf-8")
+            return Response(body, media_type=f"{kind}; charset=utf-8", headers={"Cache-Control": "no-cache"})
 
-    async def api_plans(request):
-        from starlette.concurrency import run_in_threadpool
-        from starlette.responses import JSONResponse
+        return serve
 
-        def read():
-            with connect(dsn) as conn:
-                return _plain({"plans": plans.list_plans(conn, "all")})
+    def api(read):
+        async def serve(request):
+            def run():
+                with connect(dsn) as conn:
+                    return _plain(read(conn))
 
-        return JSONResponse(await run_in_threadpool(read), headers={"Cache-Control": "no-cache"})
+            return JSONResponse(await run_in_threadpool(run), headers={"Cache-Control": "no-cache"})
 
-    return [("/", home), ("/api/plans", api_plans)]
+        return serve
+
+    return [
+        *((path, page(name)) for path, name in PAGES.items()),
+        ("/api/plans", api(lambda conn: {"plans": plans.list_plans(conn, "all")})),
+        ("/api/graph", api(queries.graph)),
+    ]
 
 
 def web_app(dsn: str):

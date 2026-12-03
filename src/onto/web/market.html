@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>시장 · Wook stock</title>
+<meta name="description" content="미국 시장 전체: S&P 500 히트맵, 주요 지수, 금리와 달러 · 원자재.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/site.css">
+<style>
+.tv { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--card); }
+.tv.map { height: min(70vh, 620px); min-height: 380px; }
+.tv.quotes { height: 500px; }
+.cols { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+.tradingview-widget-container, .tradingview-widget-container__widget { height: 100%; width: 100%; }
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/">Wook stock</a>
+  <nav aria-label="페이지"><a href="/">온톨로지</a><a href="/plans">계획</a><a href="/market" aria-current="page">시장</a></nav>
+</header>
+<main class="page">
+  <h1>시장 전체</h1>
+  <p class="lede">오늘 미국 시장이 어디로 움직였는지 한눈에 봅니다. 칸이 클수록 시가총액이 큰 회사입니다.</p>
+  <h2>S&amp;P 500 히트맵</h2>
+  <div class="tv map" id="map"></div>
+  <h2>지수, 금리, 달러와 원자재</h2>
+  <div class="cols">
+    <div class="tv quotes" id="indexes"></div>
+    <div class="tv quotes" id="rates"></div>
+  </div>
+  <footer class="note">
+    <p>이 페이지의 가격과 차트는 모두 TradingView 위젯이며, 방문자의 브라우저가 TradingView에서 직접 받습니다(지연 시세일 수 있음).</p>
+    <p>개인 기록용 화면이며 투자 권유가 아닙니다.</p>
+  </footer>
+</main>
+<script>
+"use strict";
+// TradingView 위젯: 설정을 담은 script를 끼우면 그 자리에 그려진다(이 서버는 가격을 다루지 않음)
+function widget(id, name, config) {
+  const wrap = document.createElement("div");
+  wrap.className = "tradingview-widget-container";
+  const inner = document.createElement("div");
+  inner.className = "tradingview-widget-container__widget";
+  const s = document.createElement("script");
+  s.src = `https://s3.tradingview.com/external-embedding/embed-widget-${name}.js`;
+  s.async = true;
+  s.text = JSON.stringify({ colorTheme: "dark", isTransparent: true, locale: "kr", width: "100%", height: "100%", ...config });
+  wrap.append(inner, s);
+  document.getElementById(id).append(wrap);
+}
+const group = (name, rows) => ({ name, symbols: rows.map(([name, displayName]) => ({ name, displayName })) });
+
+widget("map", "stock-heatmap", {
+  dataSource: "SPX500", exchanges: [], grouping: "sector", blockSize: "market_cap_basic", blockColor: "change",
+  hasTopBar: false, isDataSetEnabled: false, isZoomEnabled: true, hasSymbolTooltip: true, isMonoSize: false,
+});
+widget("indexes", "market-quotes", {
+  showSymbolLogo: true,
+  symbolsGroups: [
+    group("지수", [["FOREXCOM:SPXUSD", "S&P 500"], ["FOREXCOM:NSXUSD", "나스닥 100"], ["FOREXCOM:DJI", "다우"], ["CAPITALCOM:RTY", "러셀 2000"], ["CAPITALCOM:VIX", "VIX"]]),
+    group("반도체와 큰 기술주", [["NASDAQ:SOXX", "반도체 ETF"], ["NASDAQ:NVDA", "엔비디아"], ["NASDAQ:MSFT", "마이크로소프트"], ["NASDAQ:AAPL", "애플"]]),
+  ],
+});
+widget("rates", "market-quotes", {
+  showSymbolLogo: true,
+  symbolsGroups: [
+    group("미국 국채 금리", [["FRED:DGS2", "2년"], ["FRED:DGS10", "10년"], ["FRED:DGS30", "30년"]]),
+    group("달러와 원자재", [["CAPITALCOM:DXY", "달러 지수"], ["FX_IDC:USDKRW", "원/달러"], ["TVC:USOIL", "WTI 원유"], ["TVC:GOLD", "금"]]),
+  ],
+});
+</script>
+</body>
+</html>

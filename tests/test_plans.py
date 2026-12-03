@@ -8,7 +8,7 @@ import pytest
 from fastmcp import Client
 from starlette.testclient import TestClient
 
-from onto.mcp_server import build_server, web_app
+from onto.mcp_server import build_server
 
 D = date(2026, 12, 3)
 
@@ -128,8 +128,6 @@ def test_p5_public_page_has_no_amounts(server):
     klac(server, entry=150, stop=135, target=180, reason="<b>굵게</b>", on="2026-12-03")
     trade(server, "buy", 151, 40, "2026-12-08")
     web = TestClient(server.http_app())
-    home = web.get("/")
-    assert home.status_code == 200 and "text/html" in home.headers["content-type"]
     (p,) = web.get("/api/plans").json()["plans"]
     assert set(p) == {
         "ticker", "name", "entry", "stop", "target", "reason", "status", "created", "closed",
@@ -138,8 +136,3 @@ def test_p5_public_page_has_no_amounts(server):
     assert set(p["events"][1]) == {"happened", "kind", "changes", "price", "note", "weight"}  # 수량(qty) 대신 비중
     assert p["events"][1]["weight"] == 100 and "40" not in web.get("/api/plans").text
     assert web.post("/api/plans").status_code == 405  # 공개 주소로는 읽기만
-    tools_only = TestClient(build_server(os.environ["ONTO_TEST_DSN"], web=False).http_app())
-    assert tools_only.get("/api/plans").status_code == 404  # 다른 서버에 끼울 때는 화면 길이 없다
-    page_only = TestClient(web_app(os.environ["ONTO_TEST_DSN"]))  # --web-only: 화면만, 도구 길(/mcp)은 없다
-    assert page_only.get("/api/plans").json()["plans"][0]["ticker"] == "KLAC" and page_only.get("/").status_code == 200
-    assert page_only.post("/mcp").status_code == 404

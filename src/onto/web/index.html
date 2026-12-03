@@ -4,204 +4,266 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Wook stock</title>
-<meta name="description" content="미국 주식 매매 계획과 기록. 진입 · 손절 · 익절가를 먼저 적고, 바꾼 것과 결과를 그대로 남김.">
+<meta name="description" content="미국 상장사와 임원, 큰 고객을 SEC 공시 원문으로 이은 지도. 점을 누르면 사실과 원문 링크가 나옴.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/site.css">
 <style>
-:root {
-  --bg: #f6f5f1; --card: #ffffff; --ink: #1c1b18; --dim: #6d6a62; --line: #e3e0d8;
-  --up: #1f8a5b; --down: #c8452f; --wait: #8a6d1f; --track: #ece9e1;
-  --up-soft: rgba(31,138,91,.16); --down-soft: rgba(200,69,47,.16);
+html, body { height: 100%; }
+body { display: flex; flex-direction: column; overflow: hidden; }
+#stage { position: relative; flex: 1; min-height: 0; background: var(--deep); overflow: hidden; }
+#graph { position: absolute; inset: 0 0 auto 0; }
+#graph canvas { display: block; outline: none; }
+.intro { position: absolute; left: 20px; top: 18px; max-width: 340px; pointer-events: none; z-index: 1; }
+.intro h1 { font-size: 24px; }
+.intro p { margin: 6px 0 0; color: var(--dim); font-size: 14px; }
+.intro .names { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; pointer-events: auto; }
+.intro .names button { background: none; border: 0; padding: 2px 0; color: var(--gold); font: 500 14px var(--sans); cursor: pointer; }
+.intro .names button:hover { color: var(--star); }
+/* 폰에서 패널이 열리면 그래프가 위쪽 좁은 칸에 그려진다 → 소개 글이 이름표와 겹치지 않게 접는다 */
+#stage.sheet .intro { display: none; }
+.intro .counts { margin-top: 10px; color: var(--ink); font-size: 14px; font-variant-numeric: tabular-nums; }
+.tag { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; white-space: nowrap; will-change: transform;
+  font: 600 15px/1.2 var(--serif); color: var(--ink); background: rgba(10, 17, 38, .72); padding: 2px 7px; border-radius: 4px; }
+.tag.minor { font-size: 13px; font-weight: 400; color: var(--dim); }
+.legend { position: absolute; left: 20px; bottom: 16px; display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; color: var(--dim); pointer-events: none; z-index: 1; }
+.legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: var(--dot); }
+.panel { position: absolute; right: 16px; top: 16px; bottom: 16px; width: 360px; max-width: calc(100% - 32px); z-index: 2;
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px 18px 22px; overflow-y: auto;
+  transition: transform 200ms cubic-bezier(.22, 1, .36, 1), opacity 200ms cubic-bezier(.22, 1, .36, 1); }
+.panel[hidden] { display: block; visibility: hidden; opacity: 0; transform: translateX(16px); pointer-events: none; }
+.panel .close { float: right; margin: -6px -8px 0 8px; background: none; border: 0; color: var(--dim); font: 14px var(--sans); padding: 6px 8px; cursor: pointer; }
+.panel .close:hover { color: var(--ink); }
+.panel h2 { margin: 0; font-size: 22px; }
+.panel .sub { margin: 2px 0 0; color: var(--dim); font-size: 14px; }
+.panel h3 { font: 600 15px/1.3 var(--serif); color: var(--gold); margin: 20px 0 6px; }
+.panel ul { list-style: none; margin: 0; padding: 0; }
+.panel li { padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.panel li:first-child { border-top: 0; padding-top: 2px; }
+.panel .who { background: none; border: 0; padding: 0; color: var(--ink); font: 500 14px var(--sans); cursor: pointer; text-align: left; }
+.panel .who:hover { color: var(--gold); }
+.panel .meta { display: block; color: var(--dim); font-size: 13px; font-variant-numeric: tabular-nums; }
+.panel blockquote { margin: 6px 0 4px; padding-left: 10px; border-left: 2px solid var(--line); color: var(--dim); font-size: 13px; }
+.panel .none { color: var(--dim); font-size: 14px; }
+.plain { position: absolute; inset: 0; overflow: auto; padding: 150px 20px 60px; }
+.plain li { padding: 6px 0; }
+@media (max-width: 720px) {
+  .intro { left: 16px; right: 16px; top: 12px; max-width: none; }
+  .intro h1 { font-size: 20px; }
+  .intro p:not(.counts) { display: none; }
+  .legend { left: 16px; bottom: 12px; gap: 12px; }
+  .panel { left: 0; right: 0; top: auto; bottom: 0; width: auto; max-width: none; max-height: 58%; border-radius: 14px 14px 0 0; border-width: 1px 0 0; }
+  .panel[hidden] { transform: translateY(16px); }
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #141412; --card: #1d1d1a; --ink: #ecebe6; --dim: #9a978e; --line: #2e2d29;
-    --up: #4cc38a; --down: #ef6f58; --wait: #d6b656; --track: #292825;
-    --up-soft: rgba(76,195,138,.2); --down-soft: rgba(239,111,88,.2);
-  }
-}
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink);
-  font: 15px/1.6 system-ui, -apple-system, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; }
-main { max-width: 1040px; margin: 0 auto; padding: 32px 16px 56px; }
-header h1 { margin: 0; font-size: 28px; letter-spacing: -.02em; }
-header p { margin: 6px 0 0; color: var(--dim); max-width: 60ch; }
-.counts { display: flex; gap: 8px; flex-wrap: wrap; margin: 20px 0 8px; }
-.counts span { border: 1px solid var(--line); border-radius: 999px; padding: 2px 12px; font-size: 13px; color: var(--dim); }
-.counts b { color: var(--ink); font-variant-numeric: tabular-nums; }
-h2 { font-size: 13px; font-weight: 600; color: var(--dim); letter-spacing: .04em; margin: 32px 0 10px; }
-.grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; min-width: 0; }
-.top { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-.tk { font-size: 22px; font-weight: 700; letter-spacing: -.01em; }
-.nm { color: var(--dim); font-size: 13px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.badge { font-size: 12px; font-weight: 600; border-radius: 6px; padding: 1px 8px; border: 1px solid currentColor; }
-.badge.waiting { color: var(--wait); } .badge.holding { color: var(--up); } .badge.closed { color: var(--dim); }
-.ret { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.pos { color: var(--up); } .neg { color: var(--down); }
-.tv { height: 150px; margin: 12px -6px 0; overflow: hidden; position: relative; }
-.ladder { position: relative; height: 62px; margin: 22px 8px 4px; }
-.ladder .bar { position: absolute; left: 0; right: 0; top: 8px; height: 8px; border-radius: 4px; background: var(--track); }
-.ladder .seg { position: absolute; top: 8px; height: 8px; }
-.ladder .seg.risk { background: var(--down-soft); } .ladder .seg.gain { background: var(--up-soft); }
-.mark { position: absolute; top: 2px; transform: translateX(-50%); text-align: center; white-space: nowrap; }
-.mark i { display: block; width: 3px; height: 20px; border-radius: 2px; margin: 0 auto 4px; background: currentColor; }
-.mark b { display: block; font-size: 14px; font-variant-numeric: tabular-nums; color: var(--ink); line-height: 1.2; }
-.mark small { font-size: 11px; color: var(--dim); }
-.mark.stop { color: var(--down); } .mark.entry { color: var(--ink); } .mark.target { color: var(--up); }
-.mark.first { transform: none; text-align: left; } .mark.first i { margin-left: 0; }
-.mark.last { transform: translateX(-100%); text-align: right; } .mark.last i { margin-right: 0; }
-.rr { font-size: 12px; color: var(--dim); margin: 2px 8px 0; }
-.reason { margin: 14px 0 0; padding: 10px 12px; border-left: 3px solid var(--line); background: var(--bg); border-radius: 0 8px 8px 0;
-  white-space: pre-wrap; overflow-wrap: anywhere; }
-ol.log { list-style: none; margin: 14px 0 0; padding: 0; border-top: 1px solid var(--line); }
-ol.log li { display: grid; grid-template-columns: 52px 1fr; gap: 8px; padding: 8px 0 0; font-size: 14px; }
-ol.log time { color: var(--dim); font-variant-numeric: tabular-nums; }
-ol.log .wt { margin-left: 8px; font-size: 12px; color: var(--dim); border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; }
-ol.log .note { display: block; color: var(--dim); overflow-wrap: anywhere; }
-.empty { color: var(--dim); border: 1px dashed var(--line); border-radius: 14px; padding: 28px; text-align: center; }
-footer { margin-top: 40px; color: var(--dim); font-size: 12px; border-top: 1px solid var(--line); padding-top: 14px; }
-footer p { margin: 2px 0; }
-footer a { color: inherit; }
 </style>
 </head>
 <body>
-<main>
-  <header>
-    <h1>Wook stock</h1>
-    <p>미국 주식 매매 계획과 기록. 진입 · 손절 · 익절가를 사기 전에 먼저 적고, 바꾼 것과 결과를 지우지 않고 남김.</p>
-  </header>
-  <div class="counts" id="counts"></div>
-  <div id="app"><p class="empty">불러오는 중</p></div>
-  <footer>
-    <p>수량 · 금액 미공개(나눠 산 것은 비중 %로만 표시). 개인 기록이며 투자 권유 아님.</p>
-    <p>현재가 · 차트는 TradingView 위젯(미국 주식 약 15분 지연). 회사 자료 출처는 SEC EDGAR.</p>
-    <p>계획과 기록은 Postgres에 저장, Claude 앱에서 MCP 도구로 적음.</p>
-  </footer>
+<header class="top">
+  <a class="brand" href="/">Wook stock</a>
+  <nav aria-label="페이지"><a href="/" aria-current="page">온톨로지</a><a href="/plans">계획</a><a href="/market">시장</a></nav>
+</header>
+<main id="stage">
+  <div id="graph" aria-hidden="true"></div>
+  <div class="intro">
+    <h1>공시로 이은 회사 지도</h1>
+    <p>미국 상장사와 임원, 큰 고객을 SEC 공시 원문으로 이었습니다. 점을 누르면 사실과 원문이 나옵니다.</p>
+    <p class="counts" id="counts"></p>
+    <div class="names" id="names" aria-label="회사 바로 가기"></div>
+  </div>
+  <div class="legend" aria-hidden="true">
+    <span style="--dot: var(--star)">회사</span><span style="--dot: var(--blue)">임원 · 대주주</span><span style="--dot: var(--gold)">큰 고객</span>
+  </div>
+  <aside class="panel" id="panel" hidden aria-live="polite"></aside>
 </main>
+<script src="https://cdn.jsdelivr.net/npm/3d-force-graph@1.80.3/dist/3d-force-graph.min.js"></script>
 <script>
 "use strict";
-const STATUS = { holding: "보유 중", waiting: "기다리는 중", closed: "끝남" };
-const FIELD = { entry: "진입가", stop: "손절가", target: "익절가" };
-const EXIT = { target: "익절", stop: "손절", manual: "손으로 정리" };
-const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+const COLOR = { company: "#f4e9c9", person: "#7fa7d9", customer: "#d9b25f" };
+// Form 4 거래 코드 → 쉬운 말(그 밖의 코드는 그대로 보여 준다)
+const CODE = { S: "매도", P: "매수", A: "회사에서 받음", M: "옵션 행사", F: "세금으로 뗌", G: "증여", D: "회사에 돌려줌", C: "전환" };
 
-// 화면에 넣는 글은 모두 textContent로(사용자가 적은 이유 · 메모를 HTML로 해석하지 않는다)
+// 화면에 넣는 글은 모두 textContent로(공시에서 온 이름 · 인용문을 HTML로 해석하지 않는다)
 function el(tag, cls, text) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
   if (text != null) e.textContent = text;
   return e;
 }
-const pct = (a, b) => { const v = (a / b - 1) * 100; return (v > 0 ? "+" : "") + v.toFixed(1) + "%"; };
-const md = (d) => d.slice(5).replace("-", ".");
-
-function ladder(p) {
-  const s = +p.stop, e = +p.entry, t = +p.target;
-  const lo = Math.min(s, e), span = t - lo || 1;
-  const x = (v) => ((v - lo) / span) * 100;
-  const box = el("div", "ladder");
-  box.append(el("div", "bar"));
-  const seg = (cls, a, b) => { const d = el("div", "seg " + cls); d.style.left = x(a) + "%"; d.style.width = x(b) - x(a) + "%"; box.append(d); };
-  if (s < e) seg("risk", s, e);
-  seg("gain", Math.max(s, e), t);
-  const mark = (cls, v, label, sub, edge) => {
-    const m = el("div", "mark " + cls + (edge ? " " + edge : ""));
-    m.style.left = x(v) + "%";
-    m.append(el("i"), el("b", "", String(v)), el("small", "", label + (sub ? " " + sub : "")));
-    box.append(m);
-  };
-  // 손절이 진입 위로 올라간 경우(보유 중 수익 지키기)에도 왼쪽 끝이 가장 낮은 값
-  if (s <= e) { mark("stop", s, "손절", s < e ? pct(s, e) : "", "first"); if (s < e) mark("entry", e, "진입", ""); }
-  else { mark("entry", e, "진입", "", "first"); mark("stop", s, "손절", pct(s, e)); }
-  mark("target", t, "익절", pct(t, e), "last");
-  return box;
+function source(url, text) {
+  const a = el("a", "", text || "SEC 원문 보기");
+  a.href = url; a.target = "_blank"; a.rel = "noopener";
+  return a;
 }
+const num = (v) => Number(v).toLocaleString("ko-KR", { maximumFractionDigits: 2 });
+const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-function eventLine(ev) {
+let nodes = new Map(), links = [], graph = null;
+const panel = document.getElementById("panel");
+
+function section(title, items, empty) {
+  const frag = document.createDocumentFragment();
+  frag.append(el("h3", "", title));
+  if (!items.length) { frag.append(el("p", "none", empty)); return frag; }
+  const ul = el("ul");
+  items.forEach((li) => ul.append(li));
+  frag.append(ul);
+  return frag;
+}
+function jump(id, text) {
+  const b = el("button", "who", text);
+  b.type = "button";
+  b.addEventListener("click", () => select(id, true));
+  return b;
+}
+function customerItem(link, otherId) {
   const li = el("li");
-  li.append(el("time", "", md(ev.happened)));
-  const body = el("div");
-  let text = "";
-  if (ev.kind === "set") text = "계획 정함: " + ["entry", "stop", "target"].map((k) => FIELD[k].slice(0, 2) + " " + ev.changes[k][1]).join(" · ");
-  else if (ev.kind === "change") text = Object.entries(ev.changes).map(([k, [a, b]]) => `${FIELD[k]} ${a} → ${b}`).join(" · ");
-  else if (ev.kind === "buy") text = "샀음 " + ev.price;
-  else if (ev.kind === "sell") text = "팔았음 " + ev.price;
-  body.append(el("span", "", text));
-  // 비중: 그 체결이 산 수량 전체에서 차지하는 몫(수량 자체는 서버가 내보내지 않는다)
-  if (ev.weight != null && ev.weight < 100) body.append(el("span", "wt", `${ev.kind === "buy" ? "비중" : "보유분의"} ${ev.weight}%`));
-  if (ev.note && ev.kind !== "set") body.append(el("span", "note", ev.note));
-  li.append(body);
+  li.append(jump(otherId, nodes.get(otherId).label));
+  for (const y of link.years) {
+    li.append(el("span", "meta", `${y.fiscal_year} 회계연도` + (y.share ? `, 매출의 ${y.share}` : "")));
+  }
+  li.append(el("blockquote", "", link.years[0].quote), source(link.years[0].url));
+  return li;
+}
+function insiderItem(link, otherId, withTrades) {
+  const li = el("li");
+  const other = nodes.get(otherId);
+  li.append(jump(otherId, other.label));
+  if (other.title) li.append(el("span", "meta", other.title));
+  li.append(el("span", "meta", `거래 ${link.count}건, 최근 ${link.last}`));
+  if (withTrades) {
+    for (const t of link.trades) {
+      const row = el("span", "meta");
+      const what = CODE[t.code] || `코드 ${t.code}`;
+      row.append(`${t.traded} ${what} ${num(t.shares)}주` + (t.price ? ` @ ${num(t.price)}` : "") + (t.plan_10b5_1 ? " (사전 계획) " : " "), source(t.url, "원문"));
+      li.append(row);
+    }
+  }
   return li;
 }
 
-function quote(ticker) {
-  // TradingView 위젯: 방문자 브라우저가 직접 받는다(이 서버는 가격을 다루지 않음)
-  // 위젯이 제 높이를 스스로 키우므로 높이를 정한 바깥 상자에 가둔다
-  const box = el("div", "tv");
-  const wrap = el("div", "tradingview-widget-container");
-  box.append(wrap);
-  wrap.append(el("div", "tradingview-widget-container__widget"));
-  const s = document.createElement("script");
-  s.src = "https://s3.tradingview.com/external-embedding/embed-widget-mini-symbol-overview.js";
-  s.async = true;
-  s.text = JSON.stringify({ symbol: ticker, width: "100%", height: 150, locale: "kr", dateRange: "3M",
-    colorTheme: dark ? "dark" : "light", isTransparent: true, autosize: false, largeChartUrl: "" });
-  wrap.append(s);
-  return box;
+function show(id) {
+  const n = nodes.get(id);
+  const out = links.filter((l) => l.source === id), into = links.filter((l) => l.target === id);
+  const close = el("button", "close", "닫기");
+  close.type = "button";
+  close.addEventListener("click", hide);
+  const body = [close, el("h2", "", n.label)];
+  if (n.kind === "company") {
+    body.push(el("p", "sub", n.name + (n.filings ? `, 공시 ${num(n.filings)}건 (최근 ${n.last_filed})` : ", 공시는 아직 모으지 않음")));
+    body.push(section("큰 고객", out.filter((l) => l.kind === "customer").map((l) => customerItem(l, l.target)),
+      n.filings ? "최근 연차보고서에 적힌 큰 고객이 없습니다." : "공시를 모으지 않은 회사입니다."));
+    const named = into.filter((l) => l.kind === "customer");
+    if (named.length) body.push(section("이 회사를 큰 고객으로 적은 회사", named.map((l) => customerItem(l, l.source)), ""));
+    const people = into.filter((l) => l.kind === "insider").sort((a, b) => (a.last < b.last ? 1 : -1));
+    body.push(section(`임원 · 대주주 매매 (${people.length}명)`, people.slice(0, 15).map((l) => insiderItem(l, l.source, false)),
+      "최근 90일 안에 신고된 거래가 없습니다."));
+  } else if (n.kind === "person") {
+    if (n.title) body.push(el("p", "sub", n.title));
+    body.push(section("신고한 거래", out.map((l) => insiderItem(l, l.target, true)), ""));
+  } else {
+    body.push(el("p", "sub", n.unnamed ? "공시가 이름을 밝히지 않은 고객입니다." : "공시에 이름이 적힌 고객입니다."));
+    body.push(section("이 고객을 적은 회사", into.map((l) => customerItem(l, l.source)), ""));
+  }
+  panel.replaceChildren(...body);
+  panel.hidden = false;
+  panel.scrollTop = 0;
+  fitStage();
+}
+function hide() { panel.hidden = true; fitStage(); }
+// 폰에서는 패널이 아래 절반을 덮는다 → 그래프를 패널 위 공간에만 그려서 고른 점이 가려지지 않게 한다
+function fitStage() {
+  if (!graph) return;
+  const stage = document.getElementById("stage");
+  const sheet = matchMedia("(max-width: 720px)").matches && !panel.hidden;
+  stage.classList.toggle("sheet", sheet);
+  graph.width(stage.clientWidth).height(Math.round(stage.clientHeight * (sheet ? 0.42 : 1)));
 }
 
-function card(p) {
-  const c = el("article", "card");
-  const top = el("div", "top");
-  top.append(el("span", "tk", p.ticker), el("span", "nm", p.name));
-  if (p.return_pct != null) {
-    const v = +p.return_pct;
-    top.append(el("span", "ret " + (v >= 0 ? "pos" : "neg"), (v > 0 ? "+" : "") + p.return_pct + "%"));
+function select(id, fly) {
+  show(id);
+  const n = graph && graph.graphData().nodes.find((x) => x.id === id);
+  if (!n || !fly) return;
+  const d = Math.hypot(n.x, n.y, n.z) || 1, k = 1 + 220 / d;
+  graph.cameraPosition({ x: n.x * k, y: n.y * k, z: n.z * k }, n, 900);
+}
+
+function draw(data) {
+  const stage = document.getElementById("stage"), box = document.getElementById("graph");
+  graph = new ForceGraph3D(box, { controlType: "orbit", rendererConfig: { antialias: true, alpha: true } })
+    .backgroundColor("#0a1126")
+    .showNavInfo(false)
+    .width(stage.clientWidth).height(stage.clientHeight)
+    .nodeRelSize(4)
+    .nodeVal((n) => (n.kind === "company" ? (n.filings ? 14 : 6) : n.kind === "customer" ? 3 : 1.2))
+    .nodeColor((n) => COLOR[n.kind])
+    .nodeOpacity(0.95)
+    .nodeLabel((n) => esc(n.label))
+    .linkColor((l) => (l.kind === "customer" ? "#d9b25f" : "#7fa7d9"))
+    .linkOpacity(0.28)
+    .linkWidth((l) => (l.kind === "customer" ? 0.9 : 0))
+    .linkDirectionalArrowLength((l) => (l.kind === "customer" ? 5 : 0))
+    .linkDirectionalArrowRelPos(1)
+    .enableNodeDrag(false)
+    .warmupTicks(90)  // 그리기 전에 자리를 먼저 잡는다(느린 기기 · 뒤에 있는 탭에서도 뭉쳐 보이지 않게)
+    .onNodeClick((n) => select(n.id, true))
+    .onBackgroundClick(hide)
+    .graphData({ nodes: data.nodes.map((n) => ({ ...n })), links: data.links.map((l) => ({ source: l.source, target: l.target, kind: l.kind })) });
+  graph.d3Force("charge").strength(-45).distanceMax(260);  // 이어지지 않은 회사 무리끼리 너무 멀어지지 않게
+  let fitted = false;
+  const fit = () => { if (!fitted) { fitted = true; graph.zoomToFit(700, 70); } };
+  graph.onEngineStop(fit);
+  setTimeout(fit, 600);  // 자리는 미리 잡아 두었으니 곧바로 화면에 맞춘다
+  // 회사 이름표: 3D 안에 그리지 않고 점의 화면 자리를 따라다니는 글자로 둔다(웹 글꼴 그대로 또렷하게)
+  const tags = graph.graphData().nodes.filter((n) => n.kind === "company").map((n) => {
+    const t = el("span", "tag" + (n.filings ? "" : " minor"), n.label);
+    stage.append(t);
+    return [n, t];
+  });
+  (function follow() {
+    for (const [n, t] of tags) {
+      if (n.x === undefined) continue;
+      const p = graph.graph2ScreenCoords(n.x, n.y, n.z);
+      t.style.transform = `translate(${Math.round(p.x)}px, ${Math.round(p.y)}px) translate(-50%, -160%)`;
+    }
+    requestAnimationFrame(follow);
+  })();
+  // 처음 한 번만 천천히 돈다. 손을 대면 멈춘다(움직임 줄이기 설정이면 돌지 않는다)
+  const controls = graph.controls();
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    controls.autoRotate = true; controls.autoRotateSpeed = 0.5;
+    box.addEventListener("pointerdown", () => { controls.autoRotate = false; }, { once: true });
   }
-  top.append(el("span", "badge " + p.status, p.status === "closed" && p.exit ? EXIT[p.exit] : STATUS[p.status]));
-  c.append(top);
-  if (p.status !== "closed") c.append(quote(p.ticker));
-  c.append(ladder(p));
-  const s = +p.stop, e = +p.entry, t = +p.target;
-  const split = p.events.filter((ev) => ev.kind === "buy").length > 1;
-  const facts = [];
-  if (s < e) facts.push(`손익비 1 : ${((t - e) / (e - s)).toFixed(1)}`);
-  if (p.bought) facts.push(`${split ? "평균 산 가격" : "산 가격"} ${p.bought}`);
-  if (p.remaining_pct != null && p.remaining_pct < 100) facts.push(`남은 비중 ${p.remaining_pct}%`);
-  if (facts.length) c.append(el("div", "rr", facts.join(" · ")));
-  if (p.reason) c.append(el("p", "reason", p.reason));
-  const log = el("ol", "log");
-  [...p.events].reverse().forEach((ev) => log.append(eventLine(ev)));
-  c.append(log);
-  return c;
+  addEventListener("resize", fitStage);
+}
+
+function plain(data) {
+  // WebGL이 안 되는 기기: 회사 목록을 글자로
+  const box = el("div", "plain");
+  const ul = el("ul");
+  data.nodes.filter((n) => n.kind === "company").forEach((n) => { const li = el("li"); li.append(jump(n.id, `${n.label} ${n.name}`)); ul.append(li); });
+  box.append(el("p", "none", "이 기기에서는 3D 지도를 그릴 수 없어 회사 목록으로 보여 드립니다."), ul);
+  document.getElementById("graph").replaceWith(box);
 }
 
 async function main() {
-  const app = document.getElementById("app");
-  let plans;
+  const counts = document.getElementById("counts");
+  let data;
   try {
-    const r = await fetch("/api/plans");
+    const r = await fetch("/api/graph");
     if (!r.ok) throw new Error(r.status);
-    plans = (await r.json()).plans;
+    data = await r.json();
   } catch (err) {
-    app.replaceChildren(el("p", "empty", "자료를 불러오지 못함. 잠시 뒤 새로 고침."));
+    counts.textContent = "지도를 불러오지 못했습니다. 잠시 뒤 새로 고쳐 주세요.";
     return;
   }
-  const counts = document.getElementById("counts");
-  for (const k of ["holding", "waiting", "closed"]) {
-    const s = el("span", "", STATUS[k] + " ");
-    s.append(el("b", "", String(plans.filter((p) => p.status === k).length)));
-    counts.append(s);
-  }
-  app.replaceChildren();
-  if (!plans.length) { app.append(el("p", "empty", "아직 적은 계획 없음.")); return; }
-  for (const k of ["holding", "waiting", "closed"]) {
-    const rows = plans.filter((p) => p.status === k);
-    if (!rows.length) continue;
-    app.append(el("h2", "", STATUS[k]));
-    const g = el("div", "grid");
-    rows.forEach((p) => g.append(card(p)));
-    app.append(g);
-  }
+  nodes = new Map(data.nodes.map((n) => [n.id, n]));
+  links = data.links;
+  const count = (k) => data.nodes.filter((n) => n.kind === k).length;
+  counts.textContent = `회사 ${count("company")}곳, 임원 · 대주주 ${count("person")}명, 고객 관계 ${links.filter((l) => l.kind === "customer").length}건`;
+  if (!data.nodes.length) { counts.textContent = "아직 넣은 회사가 없습니다."; return; }
+  // 회사 바로 가기: 키보드로도, 3D를 못 그리는 기기에서도 회사 정보에 닿는 길
+  const names = document.getElementById("names");
+  data.nodes.filter((n) => n.kind === "company" && n.filings).forEach((n) => names.append(jump(n.id, n.label)));
+  try { draw(data); } catch (err) { console.error(err); plain(data); }
 }
 main();
 </script>
