@@ -10,5 +10,19 @@
  "https://www.sec.gov/Archives/edgar/data/319201/000119312526449752/ownership.xml": "sec/form4_0001193125-26-449752.xml",
  "https://www.sec.gov/Archives/edgar/data/319201/000031920126000027/klac-20260630.htm": "sec/10k_klac_excerpt.html",
  "https://www.sec.gov/files/company_tickers.json": "sec/company_tickers.json",
- "https://data.sec.gov/submissions/CIK0000319201.json": "sec/submissions_CIK0000319201.json"
+ "https://data.sec.gov/submissions/CIK0000319201.json": "sec/submissions_CIK0000319201.json",
+ "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DCOILBRENTEU&cosd=2026-01-01": "flow/DCOILBRENTEU.csv",
+ "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DFEDTARU&cosd=2026-01-01": "flow/DFEDTARU.csv",
+ "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS2&cosd=2026-01-01": "flow/DGS2.csv",
+ "https://fred.stlouisfed.org/graph/fredgraph.csv?id=CPIAUCSL&cosd=2024-12-01": "flow/CPIAUCSL.csv",
+ "https://fred.stlouisfed.org/graph/fredgraph.csv?id=CPIENGSL&cosd=2024-12-01": "flow/CPIENGSL.csv",
+ "https://fred.stlouisfed.org/releases/calendar?rid=10&y=2026": "flow/cpi_calendar_2026.html",
+ "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm": "flow/fomc_calendar.html",
+ "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260128a.htm": "flow/fomc_20260128.html",
+ "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260318a.htm": "flow/fomc_20260318.html",
+ "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260429a.htm": "flow/fomc_20260429.html",
+ "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260617a.htm": "flow/fomc_20260617.html",
+ "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260729a.htm": "flow/fomc_20260729.html",
+ "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260916a.htm": "flow/fomc_20260916.html",
+ "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261028a.htm": "flow/fomc_20261028.html"
 }

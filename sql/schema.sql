@@ -103,3 +103,55 @@ CREATE TABLE IF NOT EXISTS trade_plan_event (
 ALTER TABLE trade_plan_event ADD COLUMN IF NOT EXISTS qty numeric CHECK (qty > 0);
 ALTER TABLE trade_plan_event ADD COLUMN IF NOT EXISTS ref text;
 CREATE UNIQUE INDEX IF NOT EXISTS trade_plan_event_ref ON trade_plan_event (plan_id, ref) WHERE ref IS NOT NULL;
+
+-- 마일스톤 4: 원인 사슬 타임라인. 지표 · 사건 · 주장. 모든 줄에 '알려진 날'이 있어 과거 어느 시점으로도 걸러 볼 수 있다.
+-- 지표: 한 줄 = 한 시계열. 예: brent · 브렌트유 · 달러 · EIA
+CREATE TABLE IF NOT EXISTS series (
+	id		text PRIMARY KEY,
+	name	text NOT NULL,
+	unit	text NOT NULL,
+	source	text NOT NULL,		-- 원자료를 낸 곳(EIA · BLS · 연준)
+	url		text NOT NULL
+);
+-- 값: period 그 값이 가리키는 날(월간은 그 달 1일), known 세상에 알려진 날(3월 물가는 4월 10일)
+CREATE TABLE IF NOT EXISTS observation (
+	series_id	text NOT NULL REFERENCES series(id),
+	period		date NOT NULL,
+	value		numeric NOT NULL,
+	known		date NOT NULL,
+	PRIMARY KEY (series_id, period)
+);
+-- 사건: 날짜가 박힌 사실 하나. fomc 연준 결정 · cpi 물가 발표 · news 손으로 넣은 사건(제목 + 링크만)
+-- series_id: 화면에서 이 사건이 놓일 지표 줄(연준 결정은 기준금리 줄). 없으면 맨 위 사건 줄
+CREATE TABLE IF NOT EXISTS event (
+	id			bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	key			text NOT NULL UNIQUE,	-- 예: fomc-2026-06-17 · cpi-2026-03 · news-2026-03-01-1
+	kind		text NOT NULL CHECK (kind in ('fomc', 'cpi', 'news')),
+	happened	date NOT NULL,
+	known		date NOT NULL,
+	title		text NOT NULL,
+	source		text NOT NULL,
+	url			text NOT NULL,
+	series_id	text REFERENCES series(id),
+	read_at		date					-- 이 문서에서 주장을 이미 뽑았으면 그날(두 번 뽑지 않게)
+);
+-- 주장: "A가 B로 이어졌다"고 출처가 말한 것. 양 끝은 사건이거나 지표. AI는 새 점을 만들지 못한다(있는 것끼리만 잇는다)
+-- kind: cause 원인이라고 말함 · mention 언급만 함("영향은 불확실")
+-- verified: 인용문이 원문에 글자 그대로 있는 것을 확인했는가(손으로 넣은 기사 주장은 false)
+CREATE TABLE IF NOT EXISTS claim (
+	id			bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	from_event	bigint REFERENCES event(id),
+	from_series	text REFERENCES series(id),
+	to_event	bigint REFERENCES event(id),
+	to_series	text REFERENCES series(id),
+	kind		text NOT NULL CHECK (kind in ('cause', 'mention')),
+	stated		date NOT NULL,			-- 출처가 그렇게 말한 날. 그 전 시점의 그림에는 이 선이 없다
+	quote		text,
+	verified	boolean NOT NULL,
+	source		text NOT NULL,
+	url			text NOT NULL,
+	extracted_by text,
+	CHECK (num_nonnulls(from_event, from_series) = 1 AND num_nonnulls(to_event, to_series) = 1),
+	CHECK (NOT verified OR quote IS NOT NULL),
+	UNIQUE NULLS NOT DISTINCT (from_event, from_series, to_event, to_series, url)
+);

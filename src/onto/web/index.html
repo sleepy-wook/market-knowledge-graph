@@ -4,266 +4,361 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Wook stock</title>
-<meta name="description" content="미국 상장사와 임원, 큰 고객을 SEC 공시 원문으로 이은 지도. 점을 누르면 사실과 원문 링크가 나옴.">
+<meta name="description" content="사건, 유가, 물가, 금리를 시간 순으로 놓고 출처가 그렇게 말한 연결만 선으로 이은 타임라인. 과거 어느 날짜로든 돌려 볼 수 있음.">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/site.css">
 <style>
-html, body { height: 100%; }
-body { display: flex; flex-direction: column; overflow: hidden; }
-#stage { position: relative; flex: 1; min-height: 0; background: var(--deep); overflow: hidden; }
-#graph { position: absolute; inset: 0 0 auto 0; }
-#graph canvas { display: block; outline: none; }
-.intro { position: absolute; left: 20px; top: 18px; max-width: 340px; pointer-events: none; z-index: 1; }
-.intro h1 { font-size: 24px; }
-.intro p { margin: 6px 0 0; color: var(--dim); font-size: 14px; }
-.intro .names { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; pointer-events: auto; }
-.intro .names button { background: none; border: 0; padding: 2px 0; color: var(--gold); font: 500 14px var(--sans); cursor: pointer; }
-.intro .names button:hover { color: var(--star); }
-/* 폰에서 패널이 열리면 그래프가 위쪽 좁은 칸에 그려진다 → 소개 글이 이름표와 겹치지 않게 접는다 */
-#stage.sheet .intro { display: none; }
-.intro .counts { margin-top: 10px; color: var(--ink); font-size: 14px; font-variant-numeric: tabular-nums; }
-.tag { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; white-space: nowrap; will-change: transform;
-  font: 600 15px/1.2 var(--serif); color: var(--ink); background: rgba(10, 17, 38, .72); padding: 2px 7px; border-radius: 4px; }
-.tag.minor { font-size: 13px; font-weight: 400; color: var(--dim); }
-.legend { position: absolute; left: 20px; bottom: 16px; display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; color: var(--dim); pointer-events: none; z-index: 1; }
-.legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: var(--dot); }
-.panel { position: absolute; right: 16px; top: 16px; bottom: 16px; width: 360px; max-width: calc(100% - 32px); z-index: 2;
-  background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px 18px 22px; overflow-y: auto;
-  transition: transform 200ms cubic-bezier(.22, 1, .36, 1), opacity 200ms cubic-bezier(.22, 1, .36, 1); }
-.panel[hidden] { display: block; visibility: hidden; opacity: 0; transform: translateX(16px); pointer-events: none; }
-.panel .close { float: right; margin: -6px -8px 0 8px; background: none; border: 0; color: var(--dim); font: 14px var(--sans); padding: 6px 8px; cursor: pointer; }
-.panel .close:hover { color: var(--ink); }
-.panel h2 { margin: 0; font-size: 22px; }
-.panel .sub { margin: 2px 0 0; color: var(--dim); font-size: 14px; }
-.panel h3 { font: 600 15px/1.3 var(--serif); color: var(--gold); margin: 20px 0 6px; }
-.panel ul { list-style: none; margin: 0; padding: 0; }
-.panel li { padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
-.panel li:first-child { border-top: 0; padding-top: 2px; }
-.panel .who { background: none; border: 0; padding: 0; color: var(--ink); font: 500 14px var(--sans); cursor: pointer; text-align: left; }
-.panel .who:hover { color: var(--gold); }
-.panel .meta { display: block; color: var(--dim); font-size: 13px; font-variant-numeric: tabular-nums; }
-.panel blockquote { margin: 6px 0 4px; padding-left: 10px; border-left: 2px solid var(--line); color: var(--dim); font-size: 13px; }
-.panel .none { color: var(--dim); font-size: 14px; }
-.plain { position: absolute; inset: 0; overflow: auto; padding: 150px 20px 60px; }
-.plain li { padding: 6px 0; }
-@media (max-width: 720px) {
-  .intro { left: 16px; right: 16px; top: 12px; max-width: none; }
-  .intro h1 { font-size: 20px; }
-  .intro p:not(.counts) { display: none; }
-  .legend { left: 16px; bottom: 12px; gap: 12px; }
-  .panel { left: 0; right: 0; top: auto; bottom: 0; width: auto; max-width: none; max-height: 58%; border-radius: 14px 14px 0 0; border-width: 1px 0 0; }
-  .panel[hidden] { transform: translateY(16px); }
-}
+main.flow { max-width: 1280px; margin: 0 auto; padding: 24px 20px 48px; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 18px 0 10px; }
+.bar .seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.bar button { background: none; border: 0; color: var(--dim); font: 500 14px var(--sans); padding: 6px 12px; cursor: pointer; }
+.bar .seg button + button { border-left: 1px solid var(--line); }
+.bar button[aria-pressed="true"] { background: var(--card); color: var(--gold); }
+.bar button.solo { border: 1px solid var(--line); border-radius: 8px; }
+.bar button:hover { color: var(--ink); }
+.bar input[type="range"] { flex: 1; min-width: 180px; accent-color: var(--gold); }
+.bar output { font: 600 15px var(--serif); font-variant-numeric: tabular-nums; min-width: 9.5em; }
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
+#chart { background: var(--deep); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+#chart svg { display: block; width: 100%; }
+#chart text { font-family: var(--sans); }
+#chart .hit { cursor: pointer; outline-offset: 3px; }
+aside#panel { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; min-height: 180px; }
+#panel h2 { margin: 0 0 6px; font-size: 17px; }
+#panel p { margin: 6px 0; }
+#panel .meta { color: var(--dim); font-size: 13px; }
+#panel blockquote { margin: 10px 0; padding: 8px 12px; border-left: 2px solid var(--gold); background: var(--sky); font-size: 14px; overflow-wrap: anywhere; }
+#panel ul { list-style: none; margin: 10px 0 0; padding: 0; border-top: 1px solid var(--line); }
+#panel li { padding: 8px 0 0; }
+#panel li button { background: none; border: 0; padding: 0; color: var(--gold); font: 14px var(--sans); text-align: left; cursor: pointer; }
+#panel li button:hover { color: var(--star); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 10px 0 0; font-size: 13px; color: var(--dim); }
+.legend span { display: flex; align-items: center; gap: 7px; }
+.legend i { width: 22px; height: 0; border-top: 2px solid var(--gold); }
+.legend i.news { border-color: var(--blue); }
+.legend i.mention { border-top-style: dashed; }
+.legend i.dot { width: 9px; height: 9px; border: 0; border-radius: 50%; background: var(--star); }
+@media (max-width: 900px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 520px) { main.flow { padding: 18px 12px 40px; } .bar output { min-width: 0; width: 100%; } }
 </style>
 </head>
 <body>
 <header class="top">
   <a class="brand" href="/">Wook stock</a>
-  <nav aria-label="페이지"><a href="/" aria-current="page">온톨로지</a><a href="/plans">계획</a><a href="/market">시장</a></nav>
+  <nav aria-label="페이지"><a href="/" aria-current="page">흐름</a><a href="/plans">계획</a><a href="/market">시장</a></nav>
 </header>
-<main id="stage">
-  <div id="graph" aria-hidden="true"></div>
-  <div class="intro">
-    <h1>공시로 이은 회사 지도</h1>
-    <p>미국 상장사와 임원, 큰 고객을 SEC 공시 원문으로 이었습니다. 점을 누르면 사실과 원문이 나옵니다.</p>
-    <p class="counts" id="counts"></p>
-    <div class="names" id="names" aria-label="회사 바로 가기"></div>
+<main class="flow">
+  <h1>사건은 어떻게 금리까지 갔나</h1>
+  <p class="lede">사건과 지표를 시간 순으로 놓고, 출처가 그렇게 말한 연결만 선으로 이었습니다. 날짜 막대를 옮기면 그날까지 알려진 것만 남습니다.</p>
+  <div class="bar">
+    <div class="seg" role="group" aria-label="보는 기간">
+      <button type="button" data-range="365" aria-pressed="true">1년</button>
+      <button type="button" data-range="1096" aria-pressed="false">3년</button>
+      <button type="button" data-range="0" aria-pressed="false">전체</button>
+    </div>
+    <button type="button" class="solo" id="play">재생</button>
+    <input type="range" id="asof" min="0" max="1" value="1" step="1" aria-label="기준 날짜">
+    <output id="asofLabel" for="asof"></output>
   </div>
-  <div class="legend" aria-hidden="true">
-    <span style="--dot: var(--star)">회사</span><span style="--dot: var(--blue)">임원 · 대주주</span><span style="--dot: var(--gold)">큰 고객</span>
+  <div class="cols">
+    <div>
+      <div id="chart"><p class="lede" style="padding: 28px">불러오는 중</p></div>
+      <div class="legend">
+        <span><i class="dot"></i>날짜가 있는 사실</span>
+        <span><i></i>공식 문서가 말한 연결(인용문 확인)</span>
+        <span><i class="news"></i>기사가 말한 연결(원문 대조 안 함)</span>
+        <span><i class="mention"></i>언급만 한 연결</span>
+      </div>
+    </div>
+    <aside id="panel" aria-live="polite"><p class="meta">점이나 선을 누르면 사실과 출처가 여기에 나옵니다.</p></aside>
   </div>
-  <aside class="panel" id="panel" hidden aria-live="polite"></aside>
+  <footer class="note">
+    <p>선은 "그렇게 말한 출처가 있다"는 뜻이지, 그것이 유일한 원인이라는 뜻이 아닙니다. 출처가 없는 연결은 긋지 않습니다.</p>
+    <p>지표는 FRED에서 받은 공공 자료입니다(브렌트유 EIA, 물가 BLS, 금리 연준). 월간 물가는 발표된 날에 나타납니다. 개인 기록이며 투자 권유가 아닙니다.</p>
+  </footer>
 </main>
-<script src="https://cdn.jsdelivr.net/npm/3d-force-graph@1.80.3/dist/3d-force-graph.min.js"></script>
 <script>
 "use strict";
-const COLOR = { company: "#f4e9c9", person: "#7fa7d9", customer: "#d9b25f" };
-// Form 4 거래 코드 → 쉬운 말(그 밖의 코드는 그대로 보여 준다)
-const CODE = { S: "매도", P: "매수", A: "회사에서 받음", M: "옵션 행사", F: "세금으로 뗌", G: "증여", D: "회사에 돌려줌", C: "전환" };
+const NS = "http://www.w3.org/2000/svg";
+const DAY = 864e5;
+const day = (s) => Math.round(Date.parse(s) / DAY);
+const iso = (n) => new Date(n * DAY).toISOString().slice(0, 10);
+const LANES = [
+  { id: "news", name: "사건" },
+  { id: "brent", name: "브렌트유", series: ["brent"], unit: "달러" },
+  { id: "cpi_energy", name: "에너지 물가", series: ["cpi_energy"], unit: "%" },
+  { id: "cpi", name: "소비자물가", series: ["cpi"], unit: "%" },
+  { id: "policy", name: "기준금리와 2년물", series: ["policy", "y2"], unit: "%", digits: 2 },
+  { id: "plans", name: "내 계획" },
+];
+const PLAN_KIND = { set: "계획 정함", change: "계획 고침", buy: "샀음", sell: "팔았음" };
+const state = { data: null, marks: [], first: 0, t0: 0, t1: 0, range: 365, asof: 0, timer: null, picked: null };
+const chart = document.getElementById("chart"), panel = document.getElementById("panel");
+const slider = document.getElementById("asof"), label = document.getElementById("asofLabel"), play = document.getElementById("play");
 
-// 화면에 넣는 글은 모두 textContent로(공시에서 온 이름 · 인용문을 HTML로 해석하지 않는다)
+// 화면에 넣는 글은 모두 textContent로(손으로 넣은 사건 제목을 HTML로 해석하지 않는다)
 function el(tag, cls, text) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
   if (text != null) e.textContent = text;
   return e;
 }
-function source(url, text) {
-  const a = el("a", "", text || "SEC 원문 보기");
+function svg(tag, attrs, text) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text != null) e.textContent = text;
+  return e;
+}
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+// 그날의 지표 값: 그날이나 그 전에 알려진 마지막 값
+function valueAt(points, d) {
+  let v = null;
+  for (const p of points) { if (p.d > d) break; v = p.v; }
+  return v;
+}
+
+const HINT = panel.textContent.trim();
+function whenKnown(id) {
+  if (id.startsWith("event:")) return state.data.events.find((e) => "event:" + e.key === id).k;
+  if (id.startsWith("claim:")) return state.data.claims.find((c) => "claim:" + c.id === id).s;
+  return state.marks.find((m) => m.id === id).d;
+}
+
+function draw() {
+  const { data, t0, t1, asof } = state;
+  if (state.picked && whenKnown(state.picked) > asof) {  // 고른 것이 기준 날짜 뒤의 일이면 패널을 비운다
+    state.picked = null;
+    panel.replaceChildren(el("p", "meta", HINT));
+  }
+  const W = Math.max(320, chart.clientWidth), narrow = W < 560;
+  const LH = narrow ? 58 : 72, GAP = 22, X0 = 10, X1 = W - (narrow ? 52 : 64), TOP = 8;
+  const H = TOP + LANES.length * (LH + GAP) + 18;
+  const x = (d) => X0 + ((d - t0) / (t1 - t0 || 1)) * (X1 - X0);
+  const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "group", "aria-label": `${iso(asof)}까지 알려진 사건과 지표` });
+  const gold = css("--gold"), blue = css("--blue"), star = css("--star"), dim = css("--dim"), line = css("--line"), ink = css("--ink");
+
+  // 시간 눈금: 1년 보기는 달마다, 그보다 길면 해마다
+  const first = new Date(t0 * DAY), monthly = t1 - t0 <= 400;
+  for (let y = first.getUTCFullYear(), m = first.getUTCMonth(); ; monthly ? m++ : (y++, m = 0)) {
+    const d = Math.round(Date.UTC(y, m, 1) / DAY);
+    if (d > t1) break;
+    if (d < t0) continue;
+    const dt = new Date(d * DAY), jan = dt.getUTCMonth() === 0;
+    if (monthly && narrow && dt.getUTCMonth() % 2) continue;
+    root.append(svg("line", { x1: x(d), y1: TOP, x2: x(d), y2: H - 18, stroke: line, "stroke-width": jan ? 1 : 0.5 }));
+    root.append(svg("text", { x: x(d) + 3, y: H - 5, "font-size": 11, fill: dim },
+      monthly && !jan ? `${dt.getUTCMonth() + 1}월` : `${dt.getUTCFullYear()}`));
+  }
+
+  // 줄마다: 이름, 지표 선(기준 날짜까지만), 오른쪽에 그날 값
+  const pos = {};  // 지표 id → (날짜 → y)
+  const laneY = {};
+  LANES.forEach((lane, i) => {
+    const top = TOP + i * (LH + GAP);
+    laneY[lane.id] = top + LH / 2 + 8;
+    root.append(svg("text", { x: X0, y: top + 12, "font-size": 12, fill: dim }, lane.name));
+    root.append(svg("line", { x1: X0, y1: top + LH + GAP / 2, x2: W - 6, y2: top + LH + GAP / 2, stroke: line, "stroke-width": 0.5 }));
+    if (!lane.series) return;
+    const all = lane.series.flatMap((id) => data.byId[id].pts.filter((p) => p.d >= t0).map((p) => p.v));
+    const lo = Math.min(...all), hi = Math.max(...all);
+    const y = (v) => top + LH - ((v - lo) / (hi - lo || 1)) * (LH - 22) - 2;
+    lane.series.forEach((id, k) => {
+      const pts = data.byId[id].pts, step = id === "policy";
+      pos[id] = (d) => { const v = valueAt(pts, d); return v == null ? null : y(v); };
+      let path = "", last = null;
+      for (const p of pts) {
+        if (p.d > asof) break;
+        if (p.d < t0) { last = p; continue; }
+        if (!path) path = `M${(last ? X0 : x(p.d)).toFixed(1)} ${y((last || p).v).toFixed(1)}`;
+        path += step ? `H${x(p.d).toFixed(1)}V${y(p.v).toFixed(1)}` : `L${x(p.d).toFixed(1)} ${y(p.v).toFixed(1)}`;
+        last = p;
+      }
+      if (path && last) path += `H${x(Math.min(asof, t1)).toFixed(1)}`;
+      root.append(svg("path", { d: path, fill: "none", stroke: k ? dim : ink, "stroke-width": k ? 1 : 1.5, "stroke-linejoin": "round", opacity: k ? 0.7 : 0.9 }));
+    });
+    const now = valueAt(data.byId[lane.series[0]].pts, asof);
+    if (now != null) root.append(svg("text", { x: W - 6, y: top + 12, "font-size": 12, fill: ink, "text-anchor": "end" },
+      `${now.toFixed(lane.digits ?? (lane.unit === "달러" ? 0 : 1))}${lane.unit === "달러" ? "$" : "%"}`));
+  });
+
+  // 사건이 놓일 자리
+  const at = {};
+  for (const e of data.events) {
+    if (e.k > asof || e.h < t0) continue;
+    const y = e.series && pos[e.series] ? pos[e.series](e.k) : laneY.news;
+    if (y != null) at["event:" + e.key] = [x(e.h), y];
+  }
+  const end = (ref, d) => {
+    if (ref.startsWith("event:")) return at[ref];
+    const y = pos[ref.slice(7)]?.(d);
+    return y == null ? null : [x(d), y];
+  };
+
+  // 선: 출처가 말한 연결. 같은 날의 선은 지난 쪽(왼쪽)으로 휘게 그린다(기준 날짜 뒤로 넘어가지 않게)
+  const hits = [];
+  for (const c of data.claims) {
+    if (c.s > asof || c.s < t0) continue;
+    const a = end(c.from, c.s), b = end(c.to, c.s);
+    if (!a || !b) continue;
+    const bow = Math.abs(a[0] - b[0]) < 6 ? 26 : 0, mx = (a[0] + b[0]) / 2;
+    const d = bow
+      ? `M${a[0]} ${a[1]} C${a[0] - bow} ${a[1]}, ${b[0] - bow} ${b[1]}, ${b[0]} ${b[1]}`
+      : `M${a[0]} ${a[1]} C${mx} ${a[1]}, ${mx} ${b[1]}, ${b[0]} ${b[1]}`;
+    const on = state.picked === "claim:" + c.id;
+    root.append(svg("path", { d, fill: "none", stroke: c.verified ? gold : blue, "stroke-width": on ? 3 : 1.6,
+      "stroke-dasharray": c.kind === "mention" ? "5 4" : "", opacity: on ? 1 : 0.75 }));
+    if (!c.from.startsWith("event:")) root.append(svg("circle", { cx: a[0], cy: a[1], r: 2.5, fill: c.verified ? gold : blue }));
+    if (!c.to.startsWith("event:")) root.append(svg("circle", { cx: b[0], cy: b[1], r: 2.5, fill: c.verified ? gold : blue }));
+    const h = svg("path", { d, fill: "none", stroke: "transparent", "stroke-width": 16, class: "hit", tabindex: 0, role: "button",
+      "aria-label": `${data.name(c.from)}에서 ${data.name(c.to)}로 이어진다는 ${c.source}의 말` });
+    hits.push([h, () => pick("claim:" + c.id), "claim:" + c.id]);
+  }
+
+  // 점: 사건. 손으로 넣은 사건에는 제목을 옆에 적는다(넓은 화면에서만 전부, 좁으면 고른 것만)
+  for (const e of data.events) {
+    const p = at["event:" + e.key];
+    if (!p) continue;
+    const on = state.picked === "event:" + e.key, big = e.kind === "news";
+    root.append(svg("circle", { cx: p[0], cy: p[1], r: on ? 7 : big ? 5.5 : 3.5, fill: big ? gold : star, stroke: css("--deep"), "stroke-width": 1.5 }));
+    if (big && (!narrow || on)) {
+      const right = p[0] < W * 0.6;
+      root.append(svg("text", { x: p[0] + (right ? 9 : -9), y: p[1] + 4, "font-size": 12, fill: ink, "text-anchor": right ? "start" : "end" },
+        e.title.length > 22 ? e.title.slice(0, 21) + "…" : e.title));
+    }
+    const h = svg("circle", { cx: p[0], cy: p[1], r: 11, fill: "transparent", class: "hit", tabindex: 0, role: "button", "aria-label": `${e.happened} ${e.title}` });
+    hits.push([h, () => pick("event:" + e.key), "event:" + e.key]);
+  }
+
+  // 내 계획: 정한 날 · 산 날 · 판 날
+  let marks = 0;
+  const labelled = {};  // 종목마다 마지막으로 이름을 적은 자리(가까운 표식끼리 이름이 겹치지 않게)
+  for (const m of state.marks) {
+    if (m.d > asof || m.d < t0) continue;
+    marks++;
+    const cx = x(m.d), cy = laneY.plans, on = state.picked === m.id, trade = m.kind === "buy" || m.kind === "sell";
+    root.append(svg("rect", { x: cx - 4, y: cy - 4, width: 8, height: 8, transform: `rotate(45 ${cx} ${cy})`,
+      fill: trade ? css(m.kind === "buy" ? "--up" : "--down") : "none", stroke: trade ? css("--deep") : dim, "stroke-width": 1.5 }));
+    if (on || (!narrow && !(cx - labelled[m.ticker] < 44))) {
+      labelled[m.ticker] = cx;
+      root.append(svg("text", { x: cx, y: cy - 10, "font-size": 11, fill: dim, "text-anchor": "middle" }, m.ticker));
+    }
+    const h = svg("circle", { cx, cy, r: 11, fill: "transparent", class: "hit", tabindex: 0, role: "button", "aria-label": `${iso(m.d)} ${m.ticker} ${PLAN_KIND[m.kind]}` });
+    hits.push([h, () => pick(m.id), m.id]);
+  }
+  if (!marks) root.append(svg("text", { x: X0 + 64, y: laneY.plans + 4, "font-size": 12, fill: dim }, "이 날까지 적은 계획이 없습니다."));
+
+  // 기준 날짜 뒤는 가린다(아직 알려지지 않은 때)
+  if (asof < t1) {
+    root.append(svg("rect", { x: x(asof), y: TOP, width: W - x(asof), height: H - 18 - TOP, fill: css("--sky"), opacity: 0.55 }));
+    root.append(svg("line", { x1: x(asof), y1: TOP, x2: x(asof), y2: H - 18, stroke: gold, "stroke-width": 1 }));
+  }
+  const focused = chart.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+  for (const [h, go, id] of hits) {
+    h.dataset.id = id;
+    h.addEventListener("click", go);
+    h.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); go(); } });
+    root.append(h);
+  }
+  chart.replaceChildren(root);
+  if (focused) [...root.querySelectorAll(".hit")].find((h) => h.dataset.id === focused)?.focus();  // 다시 그려도 초점은 그 자리에
+  label.textContent = `${iso(asof)} 기준`;
+}
+
+function source(name, url) {
+  const a = el("a", "", name + " 원문 보기");
   a.href = url; a.target = "_blank"; a.rel = "noopener";
   return a;
 }
-const num = (v) => Number(v).toLocaleString("ko-KR", { maximumFractionDigits: 2 });
-const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-
-let nodes = new Map(), links = [], graph = null;
-const panel = document.getElementById("panel");
-
-function section(title, items, empty) {
-  const frag = document.createDocumentFragment();
-  frag.append(el("h3", "", title));
-  if (!items.length) { frag.append(el("p", "none", empty)); return frag; }
-  const ul = el("ul");
-  items.forEach((li) => ul.append(li));
-  frag.append(ul);
-  return frag;
-}
-function jump(id, text) {
-  const b = el("button", "who", text);
+function claimLine(c) {
+  const b = el("button", "", `${state.data.name(c.from)} → ${state.data.name(c.to)} (${c.source}, ${c.stated})`);
   b.type = "button";
-  b.addEventListener("click", () => select(id, true));
-  return b;
-}
-function customerItem(link, otherId) {
+  b.addEventListener("click", () => pick("claim:" + c.id));
   const li = el("li");
-  li.append(jump(otherId, nodes.get(otherId).label));
-  for (const y of link.years) {
-    li.append(el("span", "meta", `${y.fiscal_year} 회계연도` + (y.share ? `, 매출의 ${y.share}` : "")));
-  }
-  li.append(el("blockquote", "", link.years[0].quote), source(link.years[0].url));
+  li.append(b);
   return li;
 }
-function insiderItem(link, otherId, withTrades) {
-  const li = el("li");
-  const other = nodes.get(otherId);
-  li.append(jump(otherId, other.label));
-  if (other.title) li.append(el("span", "meta", other.title));
-  li.append(el("span", "meta", `거래 ${link.count}건, 최근 ${link.last}`));
-  if (withTrades) {
-    for (const t of link.trades) {
-      const row = el("span", "meta");
-      const what = CODE[t.code] || `코드 ${t.code}`;
-      row.append(`${t.traded} ${what} ${num(t.shares)}주` + (t.price ? ` @ ${num(t.price)}` : "") + (t.plan_10b5_1 ? " (사전 계획) " : " "), source(t.url, "원문"));
-      li.append(row);
-    }
-  }
-  return li;
-}
-
-function show(id) {
-  const n = nodes.get(id);
-  const out = links.filter((l) => l.source === id), into = links.filter((l) => l.target === id);
-  const close = el("button", "close", "닫기");
-  close.type = "button";
-  close.addEventListener("click", hide);
-  const body = [close, el("h2", "", n.label)];
-  if (n.kind === "company") {
-    body.push(el("p", "sub", n.name + (n.filings ? `, 공시 ${num(n.filings)}건 (최근 ${n.last_filed})` : ", 공시는 아직 모으지 않음")));
-    body.push(section("큰 고객", out.filter((l) => l.kind === "customer").map((l) => customerItem(l, l.target)),
-      n.filings ? "최근 연차보고서에 적힌 큰 고객이 없습니다." : "공시를 모으지 않은 회사입니다."));
-    const named = into.filter((l) => l.kind === "customer");
-    if (named.length) body.push(section("이 회사를 큰 고객으로 적은 회사", named.map((l) => customerItem(l, l.source)), ""));
-    const people = into.filter((l) => l.kind === "insider").sort((a, b) => (a.last < b.last ? 1 : -1));
-    body.push(section(`임원 · 대주주 매매 (${people.length}명)`, people.slice(0, 15).map((l) => insiderItem(l, l.source, false)),
-      "최근 90일 안에 신고된 거래가 없습니다."));
-  } else if (n.kind === "person") {
-    if (n.title) body.push(el("p", "sub", n.title));
-    body.push(section("신고한 거래", out.map((l) => insiderItem(l, l.target, true)), ""));
+function pick(id) {
+  state.picked = id;
+  const { data } = state;
+  panel.replaceChildren();
+  if (id.startsWith("event:")) {
+    const e = data.events.find((x) => "event:" + x.key === id);
+    panel.append(el("h2", "", e.title));
+    panel.append(el("p", "meta", e.known === e.happened ? e.happened : `${e.happened} (알려진 날 ${e.known})`));
+    const p = el("p"); p.append(source(e.source, e.url)); panel.append(p);
+    const linked = data.claims.filter((c) => (c.from === id || c.to === id) && c.s <= state.asof);
+    if (linked.length) { const ul = el("ul"); linked.forEach((c) => ul.append(claimLine(c))); panel.append(ul); }
+    else panel.append(el("p", "meta", "이 사실로 이어진 선은 아직 없습니다. 그렇게 말한 출처를 찾지 못했다는 뜻입니다."));
+  } else if (id.startsWith("claim:")) {
+    const c = data.claims.find((x) => "claim:" + x.id === id);
+    panel.append(el("h2", "", `${data.name(c.from)} → ${data.name(c.to)}`));
+    panel.append(el("p", "meta", `출처 ${c.source}, ${c.stated}: ${c.kind === "cause" ? "이렇게 이어진다고 말함" : "함께 언급함(영향을 단정하지 않음)"}`));
+    if (c.quote) panel.append(el("blockquote", "", c.quote));
+    panel.append(el("p", "meta", c.verified ? "인용문이 원문에 그대로 있는 것을 확인했습니다." : "손으로 넣은 연결입니다. 원문과 대조하지 않았습니다."));
+    const p = el("p"); p.append(source(c.source, c.url)); panel.append(p);
   } else {
-    body.push(el("p", "sub", n.unnamed ? "공시가 이름을 밝히지 않은 고객입니다." : "공시에 이름이 적힌 고객입니다."));
-    body.push(section("이 고객을 적은 회사", into.map((l) => customerItem(l, l.source)), ""));
+    const m = state.marks.find((x) => x.id === id);
+    panel.append(el("h2", "", `${m.ticker} ${PLAN_KIND[m.kind]}`));
+    panel.append(el("p", "meta", iso(m.d)));
+    const a = el("a", "", "계획과 기록 보기"); a.href = "/plans";
+    const p = el("p"); p.append(a); panel.append(p);
   }
-  panel.replaceChildren(...body);
-  panel.hidden = false;
-  panel.scrollTop = 0;
-  fitStage();
-}
-function hide() { panel.hidden = true; fitStage(); }
-// 폰에서는 패널이 아래 절반을 덮는다 → 그래프를 패널 위 공간에만 그려서 고른 점이 가려지지 않게 한다
-function fitStage() {
-  if (!graph) return;
-  const stage = document.getElementById("stage");
-  const sheet = matchMedia("(max-width: 720px)").matches && !panel.hidden;
-  stage.classList.toggle("sheet", sheet);
-  graph.width(stage.clientWidth).height(Math.round(stage.clientHeight * (sheet ? 0.42 : 1)));
+  draw();
 }
 
-function select(id, fly) {
-  show(id);
-  const n = graph && graph.graphData().nodes.find((x) => x.id === id);
-  if (!n || !fly) return;
-  const d = Math.hypot(n.x, n.y, n.z) || 1, k = 1 + 220 / d;
-  graph.cameraPosition({ x: n.x * k, y: n.y * k, z: n.z * k }, n, 900);
+function setRange(days) {
+  state.range = days;
+  state.t0 = days ? Math.max(state.first, state.t1 - days) : state.first;
+  slider.min = state.t0; slider.max = state.t1;
+  state.asof = Math.min(state.t1, Math.max(state.t0, state.asof));
+  slider.value = state.asof;
+  document.querySelectorAll("[data-range]").forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.range === days)));
+  draw();
 }
-
-function draw(data) {
-  const stage = document.getElementById("stage"), box = document.getElementById("graph");
-  graph = new ForceGraph3D(box, { controlType: "orbit", rendererConfig: { antialias: true, alpha: true } })
-    .backgroundColor("#0a1126")
-    .showNavInfo(false)
-    .width(stage.clientWidth).height(stage.clientHeight)
-    .nodeRelSize(4)
-    .nodeVal((n) => (n.kind === "company" ? (n.filings ? 14 : 6) : n.kind === "customer" ? 3 : 1.2))
-    .nodeColor((n) => COLOR[n.kind])
-    .nodeOpacity(0.95)
-    .nodeLabel((n) => esc(n.label))
-    .linkColor((l) => (l.kind === "customer" ? "#d9b25f" : "#7fa7d9"))
-    .linkOpacity(0.28)
-    .linkWidth((l) => (l.kind === "customer" ? 0.9 : 0))
-    .linkDirectionalArrowLength((l) => (l.kind === "customer" ? 5 : 0))
-    .linkDirectionalArrowRelPos(1)
-    .enableNodeDrag(false)
-    .warmupTicks(90)  // 그리기 전에 자리를 먼저 잡는다(느린 기기 · 뒤에 있는 탭에서도 뭉쳐 보이지 않게)
-    .onNodeClick((n) => select(n.id, true))
-    .onBackgroundClick(hide)
-    .graphData({ nodes: data.nodes.map((n) => ({ ...n })), links: data.links.map((l) => ({ source: l.source, target: l.target, kind: l.kind })) });
-  graph.d3Force("charge").strength(-45).distanceMax(260);  // 이어지지 않은 회사 무리끼리 너무 멀어지지 않게
-  let fitted = false;
-  const fit = () => { if (!fitted) { fitted = true; graph.zoomToFit(700, 70); } };
-  graph.onEngineStop(fit);
-  setTimeout(fit, 600);  // 자리는 미리 잡아 두었으니 곧바로 화면에 맞춘다
-  // 회사 이름표: 3D 안에 그리지 않고 점의 화면 자리를 따라다니는 글자로 둔다(웹 글꼴 그대로 또렷하게)
-  const tags = graph.graphData().nodes.filter((n) => n.kind === "company").map((n) => {
-    const t = el("span", "tag" + (n.filings ? "" : " minor"), n.label);
-    stage.append(t);
-    return [n, t];
-  });
-  (function follow() {
-    for (const [n, t] of tags) {
-      if (n.x === undefined) continue;
-      const p = graph.graph2ScreenCoords(n.x, n.y, n.z);
-      t.style.transform = `translate(${Math.round(p.x)}px, ${Math.round(p.y)}px) translate(-50%, -160%)`;
-    }
-    requestAnimationFrame(follow);
-  })();
-  // 처음 한 번만 천천히 돈다. 손을 대면 멈춘다(움직임 줄이기 설정이면 돌지 않는다)
-  const controls = graph.controls();
-  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    controls.autoRotate = true; controls.autoRotateSpeed = 0.5;
-    box.addEventListener("pointerdown", () => { controls.autoRotate = false; }, { once: true });
-  }
-  addEventListener("resize", fitStage);
-}
-
-function plain(data) {
-  // WebGL이 안 되는 기기: 회사 목록을 글자로
-  const box = el("div", "plain");
-  const ul = el("ul");
-  data.nodes.filter((n) => n.kind === "company").forEach((n) => { const li = el("li"); li.append(jump(n.id, `${n.label} ${n.name}`)); ul.append(li); });
-  box.append(el("p", "none", "이 기기에서는 3D 지도를 그릴 수 없어 회사 목록으로 보여 드립니다."), ul);
-  document.getElementById("graph").replaceWith(box);
-}
+function stop() { clearInterval(state.timer); state.timer = null; play.textContent = "재생"; }
 
 async function main() {
-  const counts = document.getElementById("counts");
-  let data;
+  let flow, plans;
   try {
-    const r = await fetch("/api/graph");
-    if (!r.ok) throw new Error(r.status);
-    data = await r.json();
+    const [a, b] = await Promise.all([fetch("/api/flow"), fetch("/api/plans")]);
+    if (!a.ok || !b.ok) throw new Error("load");
+    flow = await a.json(); plans = (await b.json()).plans;
   } catch (err) {
-    counts.textContent = "지도를 불러오지 못했습니다. 잠시 뒤 새로 고쳐 주세요.";
+    chart.replaceChildren(el("p", "lede", "자료를 불러오지 못했습니다. 잠시 뒤 새로 고쳐 주세요."));
     return;
   }
-  nodes = new Map(data.nodes.map((n) => [n.id, n]));
-  links = data.links;
-  const count = (k) => data.nodes.filter((n) => n.kind === k).length;
-  counts.textContent = `회사 ${count("company")}곳, 임원 · 대주주 ${count("person")}명, 고객 관계 ${links.filter((l) => l.kind === "customer").length}건`;
-  if (!data.nodes.length) { counts.textContent = "아직 넣은 회사가 없습니다."; return; }
-  // 회사 바로 가기: 키보드로도, 3D를 못 그리는 기기에서도 회사 정보에 닿는 길
-  const names = document.getElementById("names");
-  data.nodes.filter((n) => n.kind === "company" && n.filings).forEach((n) => names.append(jump(n.id, n.label)));
-  try { draw(data); } catch (err) { console.error(err); plain(data); }
+  const byId = {};
+  for (const s of flow.series) byId[s.id] = { ...s, pts: s.points.map(([d, v]) => ({ d: day(d), v: parseFloat(v) })) };
+  if (LANES.some((l) => (l.series || []).some((id) => !byId[id]?.pts.length))) {
+    chart.replaceChildren(el("p", "lede", "아직 넣은 지표가 없습니다."));
+    return;
+  }
+  const events = flow.events.map((e) => ({ ...e, h: day(e.happened), k: day(e.known) }));
+  const titles = Object.fromEntries(events.map((e) => ["event:" + e.key, e.title]));
+  const name = (ref) => (ref.startsWith("series:") ? byId[ref.slice(7)].name : titles[ref] || ref);
+  state.data = { byId, events, claims: flow.claims.map((c) => ({ ...c, s: day(c.stated) })), name };
+  state.marks = plans.flatMap((p) => p.events.map((ev, i) => ({ id: `plan:${p.ticker}:${i}`, ticker: p.ticker, kind: ev.kind, d: day(ev.happened) })));
+  state.first = Math.min(...Object.values(byId).map((s) => s.pts[0].d));
+  state.t1 = Math.max(...Object.values(byId).map((s) => s.pts[s.pts.length - 1].d), ...events.map((e) => e.k));
+  state.asof = state.t1;
+  setRange(365);
+  slider.addEventListener("input", () => { stop(); state.asof = +slider.value; draw(); });
+  document.querySelectorAll("[data-range]").forEach((b) => b.addEventListener("click", () => { stop(); setRange(+b.dataset.range); }));
+  play.addEventListener("click", () => {
+    if (state.timer) return stop();
+    if (state.asof >= state.t1) state.asof = state.t0;
+    play.textContent = "멈춤";
+    const step = Math.max(1, Math.round((state.t1 - state.t0) / 240));
+    state.timer = setInterval(() => {
+      state.asof = Math.min(state.t1, state.asof + step);
+      slider.value = state.asof;
+      draw();
+      if (state.asof >= state.t1) stop();
+    }, 40);
+  });
+  let wide = chart.clientWidth;
+  addEventListener("resize", () => { if (chart.clientWidth !== wide) { wide = chart.clientWidth; draw(); } });
 }
 main();
 </script>

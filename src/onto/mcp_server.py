@@ -1,4 +1,4 @@
-"""MCP 서버: 폰 Claude 앱이 부르는 도구(읽기 4개 + 매매 계획 3개)와 로그인 없는 공개 화면(/ · /plans · /market).
+"""MCP 서버: 폰 Claude 앱이 부르는 도구(회사 읽기 4개 + 매매 계획 3개 + 원인 사슬 3개)와 로그인 없는 공개 화면(/ · /plans · /market).
 
   claude.ai ──https──▶ (Cloudflare 터널) ──▶ 127.0.0.1:8101 (이 프로세스) ──▶ Postgres
 
@@ -17,7 +17,7 @@ from pathlib import Path
 
 from fastmcp import FastMCP
 
-from onto import plans, queries
+from onto import flow, plans, queries
 from onto.db import connect
 
 HOST = "127.0.0.1"  # 터널(cloudflared)만 붙는다. LAN · Tailscale로 직접 열지 않음
@@ -28,7 +28,9 @@ NOT_IN_GRAPH = "이 회사는 아직 그래프에 없다. 서버에서 `onto add
 INSTRUCTIONS = """미국 상장사 지식 그래프(SEC 공시 원문 기반). 모든 사실에 출처 url이 붙어 있다.
 답할 때 출처 url을 함께 보여 줄 것. 숫자는 문자열로 온다(정확한 10진수). 최신 뉴스는 이 도구가 아니라 웹 검색으로.
 매매 계획(set_plan · record_trade · my_plans)은 사용자가 정한 진입 · 손절 · 익절가를 받아 적는 장부다.
-가격을 대신 정하거나 사라 · 팔아라고 권하지 말 것. 계획을 물으면 기억이 아니라 my_plans로 읽을 것."""
+가격을 대신 정하거나 사라 · 팔아라고 권하지 말 것. 계획을 물으면 기억이 아니라 my_plans로 읽을 것.
+원인 사슬(flow · add_event · add_claim)은 지표 · 사건과 "출처가 말한 A → B"만 담는다. 선은 출처가 그렇게 말했을 때만 잇고,
+새 개념("금리 인상 기조" 같은 것)을 점으로 만들지 말 것. 기사 본문이나 긴 인용은 넣지 않는다(제목 + 링크)."""
 WEB = Path(__file__).parent / "web"
 PAGES = {"/": "index.html", "/plans": "plans.html", "/market": "market.html", "/site.css": "site.css"}
 
@@ -44,6 +46,10 @@ def _plain(v):
     if isinstance(v, list):
         return [_plain(x) for x in v]
     return v
+
+
+def _day(s: str | None) -> date | None:
+    return date.fromisoformat(s) if s else None
 
 
 def _since(s: str | None, days: int) -> date:
@@ -107,9 +113,6 @@ def build_server(dsn: str, fetch=None, web: bool = True, **kwargs) -> FastMCP:
         except ValueError as e:
             return {"ok": False, "error": str(e)}
 
-    def _day(s: str | None) -> date | None:
-        return date.fromisoformat(s) if s else None
-
     @mcp.tool
     def set_plan(
         company: str,
@@ -161,6 +164,41 @@ def build_server(dsn: str, fetch=None, web: bool = True, **kwargs) -> FastMCP:
         except ValueError as e:
             return {"plans": [], "error": str(e)}
 
+    @mcp.tool
+    def flow_asof(asof: str | None = None, since: str | None = None) -> dict:
+        """원인 사슬: asof('YYYY-MM-DD', 기본 오늘)까지 알려진 지표 값 · 사건 · 주장. since 기본 180일 전.
+        지표 점은 [알려진 날, 값](월간 물가는 발표일에 나타난다). 주장의 from · to는 'series:brent' · 'event:fomc-2026-06-17' 꼴.
+        verified가 false면 손으로 넣은 주장(원문 대조 안 함). 과거 시점을 물으면 asof를 그날로 줄 것."""
+        with connect(dsn) as conn:
+            return _plain(flow.read(conn, _day(asof), _since(since, 180)))
+
+    def flow_write(work) -> dict:
+        try:
+            with connect(dsn) as conn:
+                return {"ok": True, **work(conn)}
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+
+    @mcp.tool
+    def add_event(title: str, happened: str, url: str, source: str, known: str | None = None) -> dict:
+        """원인 사슬에 사건 하나를 넣는다(공개 화면에 실린다). title: 사실 한 줄. happened: 일어난 날 'YYYY-MM-DD'.
+        url · source: 그 사실을 실은 곳의 링크와 이름(예: NPR). known: 알려진 날(기본 happened).
+        돌려주는 key(예: news-2026-03-01-1)를 add_claim에서 쓴다. 의견이나 전망은 사건이 아니다."""
+        return flow_write(lambda conn: {"key": flow.add_event(conn, title, _day(happened), url, source, _day(known))})
+
+    @mcp.tool
+    def add_claim(
+        from_: str, to: str, url: str, source: str, stated: str, kind: str = "cause", quote: str | None = None
+    ) -> dict:
+        """출처가 "from → to"라고 말한 것을 선으로 잇는다(공개 화면에 실린다). 양 끝은 이미 있는 점만:
+        지표 brent(유가) · cpi_energy(에너지 물가) · cpi(소비자물가) · policy(기준금리) · y2(2년물) 또는 사건 key.
+        kind: cause(원인이라고 말함) | mention(언급만). stated: 출처가 그렇게 말한 날. url · source: 그 출처.
+        출처가 직접 말한 연결만 넣을 것(추론 금지). quote는 정부 · 연준 같은 공공 문서의 짧은 문장만, 기사는 비울 것.
+        added가 false면 같은 출처의 같은 주장이 이미 있다."""
+        return flow_write(
+            lambda conn: {"added": flow.add_claim(conn, from_, to, url, source, _day(stated), kind, quote)}
+        )
+
     if not web:
         return mcp
 
@@ -170,8 +208,9 @@ def build_server(dsn: str, fetch=None, web: bool = True, **kwargs) -> FastMCP:
 
 
 def _web_handlers(dsn: str) -> list:
-    """공개 화면(로그인 없음): 읽기만. / 그래프 · /plans 계획 · /market 시장, 자료는 /api/graph · /api/plans.
-    /api/graph는 SEC에 공개된 사실만, /api/plans의 수량은 비중(%)으로만 나간다(list_plans의 private=False)."""
+    """공개 화면(로그인 없음): 읽기만. / 흐름 · /plans 계획 · /market 시장, 자료는 /api/flow · /api/plans.
+    /api/flow는 지표 · 사건 · 출처 달린 주장만(?asof=YYYY-MM-DD로 그날까지 알려진 것만),
+    /api/plans의 수량은 비중(%)으로만 나간다(list_plans의 private=False)."""
     from starlette.concurrency import run_in_threadpool
     from starlette.responses import JSONResponse, Response
 
@@ -188,16 +227,19 @@ def _web_handlers(dsn: str) -> list:
         async def serve(request):
             def run():
                 with connect(dsn) as conn:
-                    return _plain(read(conn))
+                    return _plain(read(conn, request))
 
-            return JSONResponse(await run_in_threadpool(run), headers={"Cache-Control": "no-cache"})
+            try:
+                return JSONResponse(await run_in_threadpool(run), headers={"Cache-Control": "no-cache"})
+            except ValueError:
+                return JSONResponse({"error": "날짜는 YYYY-MM-DD"}, status_code=400)
 
         return serve
 
     return [
         *((path, page(name)) for path, name in PAGES.items()),
-        ("/api/plans", api(lambda conn: {"plans": plans.list_plans(conn, "all")})),
-        ("/api/graph", api(queries.graph)),
+        ("/api/plans", api(lambda conn, request: {"plans": plans.list_plans(conn, "all")})),
+        ("/api/flow", api(lambda conn, request: flow.read(conn, _day(request.query_params.get("asof"))))),
     ]
 
 

@@ -13,6 +13,7 @@ from onto.mcp_server import build_server
 
 TOOLS = {"find_company", "recent_filings", "insider_trades", "company_relations"}
 PLAN_TOOLS = {"set_plan", "record_trade", "my_plans"}  # test_plans.py
+FLOW_TOOLS = {"flow_asof", "add_event", "add_claim"}  # test_flow.py
 
 
 @pytest.fixture
@@ -34,7 +35,7 @@ def test_tool_names(server):
         async with Client(server) as c:
             return {t.name for t in await c.list_tools()}
 
-    assert asyncio.run(names()) == TOOLS | PLAN_TOOLS
+    assert asyncio.run(names()) == TOOLS | PLAN_TOOLS | FLOW_TOOLS
 
 
 def test_find_company_by_old_name(server):

@@ -1,4 +1,4 @@
-"""명령줄: onto add KLAC [--since 2026-09-01] · onto sync-kis(선택 부품: KIS로 샀다 · 팔았다 자동 기록)."""
+"""명령줄: onto add KLAC [--since 2026-09-01] · onto flow-sync(지표 · 연준 성명 · 주장) · onto sync-kis(선택 부품: KIS 자동 기록)."""
 
 import argparse
 import os
@@ -43,6 +43,9 @@ def main(argv: list[str] | None = None) -> None:
     a.add_argument("--since", type=date.fromisoformat, default=date.today() - timedelta(days=90))
     k = sub.add_parser("sync-kis", help="KIS 잔고 · 체결로 매매 계획의 샀다 · 팔았다를 적는다(KIS 키가 있을 때만)")
     k.add_argument("--dry-run", action="store_true", help="무엇을 적을지만 보여 주고 DB는 그대로 둔다")
+    f = sub.add_parser("flow-sync", help="원인 사슬: 지표 값 · 물가 발표 · 연준 성명을 받고 성명에서 주장을 뽑는다")
+    f.add_argument("--since", type=date.fromisoformat, help="이 날부터(기본 2022-01-01)")
+    f.add_argument("--no-llm", action="store_true", help="주장 뽑기는 건너뛴다(AI 키 없이)")
     args = ap.parse_args(argv)
 
     load_env()
@@ -58,6 +61,20 @@ def main(argv: list[str] | None = None) -> None:
                 conn.rollback()
         head = f"{date.today()} sync-kis" + ("(dry-run, 적지 않음)" if args.dry_run else "")
         print(f"{head}: " + ("; ".join(done) if done else "바뀐 것 없음"))
+        return
+    if args.cmd == "flow-sync":
+        from onto import flow
+
+        need = ("ONTO_DSN",) if args.no_llm else ("ONTO_DSN", "ANTHROPIC_API_KEY")
+        if missing := [k for k in need if not os.environ.get(k)]:
+            raise SystemExit(f"{', '.join(missing)}가 없다(.env). 값은 출력하지 않는다")
+        fetch = SecClient("wook-ontology/0.1 (personal research)", per_second=2.0)  # FRED · 연준: 연락처 없이 천천히
+        with connect(os.environ["ONTO_DSN"]) as conn:
+            apply_schema(conn)
+            stats = flow.sync(
+                conn, fetch, None if args.no_llm else claude_llm(), date.today(), since=args.since or flow.START
+            )
+        print(f"{date.today()} flow-sync: {stats}")
         return
     for k in ("SEC_USER_AGENT", "ANTHROPIC_API_KEY", "ONTO_DSN"):
         if not os.environ.get(k):
