@@ -33,7 +33,7 @@ SERIES = {
 }
 MONTHLY = {k for k, v in SERIES.items() if v[4]}
 
-_RELEASE_DAY = re.compile(r"^(\d{4}-\d{2}-\d{2})\s*$", re.M)
+_RELEASE_DAY = re.compile(r"^(\d{4}-\d{2}-\d{2})\s*$", re.MULTILINE)
 _STATEMENT = re.compile(r"pressreleases/monetary(\d{8})a\.htm")
 _DECISION = re.compile(
     r"decided to (maintain|keep|raise|lower) the target range for the federal funds rate"
