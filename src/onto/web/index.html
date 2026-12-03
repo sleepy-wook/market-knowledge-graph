@@ -320,19 +320,29 @@ function draw() {
     .cooldownTime(2500)
     .onNodeClick((n) => select(n.id, true))
     .onBackgroundClick(hide);
-  // 벌리기: 서로 밀고, 10-K의 지표 선은 길게(회사 다섯이 지표 넷에 다 이어져 한 덩어리로 뭉치므로), 고객은 회사 곁에 짧게
+  // 자리: 지표와 연준은 위에 한 줄(매크로는 전체 위에 있다), 회사는 왼쪽에 세로로, 사건은 오른쪽에. 큰 고객은 자리를 정하지 않고
+  // 선이 자기 회사 곁으로 끌어 온다. 앞뒤(z)는 번갈아 어긋나게 두어 돌려 볼 깊이를 남긴다. 폰은 폭이 좁아 위 → 가운데 → 아래
   graph.d3Force("charge").strength(-220).distanceMax(500);
-  graph.d3Force("link").distance((l) => (l.kind === "customer" ? 45 : 115));
-  // 가운데로 당기는 힘: 선이 없는 점은 더 세게 당겨 덩어리 둘레에 머물게(멀리 흩어지면 화면 맞춤이 전체를 작게 만든다)
-  let all = [], linked = new Set();
-  const gravity = (alpha) => {
-    for (const n of all) { const k = (linked.has(n.id) ? 0.04 : 0.11) * alpha; n.vx -= n.x * k; n.vy -= n.y * k; n.vz -= n.z * k; }
+  graph.d3Force("link").distance(45).strength((l) => (l.kind === "customer" ? 0.5 : 0));  // 자리가 정해진 점은 선이 끌지 않는다
+  let all = [], seat = new Map();
+  const seats = (alpha) => {
+    for (const n of all) {
+      const t = seat.get(n.id);
+      if (t) { n.vx -= (n.x - t[0]) * 0.4 * alpha; n.vy -= (n.y - t[1]) * 0.4 * alpha; n.vz -= (n.z - t[2]) * 0.4 * alpha; }
+      else n.vz -= n.z * 0.05 * alpha;
+    }
   };
-  gravity.initialize = (nodes) => {
-    all = nodes;
-    linked = new Set(graph.graphData().links.flatMap((l) => [l.source.id ?? l.source, l.target.id ?? l.target]));
+  seats.initialize = (nodes) => {
+    all = nodes; seat = new Map();
+    const narrow = matchMedia("(max-width: 720px)").matches, z = (i) => (i % 2 ? 38 : -38);
+    const row = (list, y, gap) => list.forEach((n, i) => seat.set(n.id, [(i - (list.length - 1) / 2) * gap, y + (narrow && i % 2 ? 34 : 0), z(i)]));
+    const column = (list, x) => list.forEach((n, i) => seat.set(n.id, [x, 50 - i * 62, z(i)]));
+    const of = (...types) => nodes.filter((n) => types.includes(n.type));
+    row(of("indicator", "fed"), 150, narrow ? 42 : 75);
+    if (narrow) { row(of("company"), 0, 60); row(of("event"), -150, 80); }
+    else { column(of("company"), -190); column(of("event"), 220); }
   };
-  graph.d3Force("gravity", gravity);
+  graph.d3Force("gravity", seats);
   // 화면에 맞추기: 자리가 대강 잡힌 뒤 한 번, 그리고 멈출 때마다. 손을 댔거나 점을 골랐으면 건드리지 않는다
   let touched = false;
   for (const e of ["pointerdown", "wheel"]) document.getElementById("graph").addEventListener(e, () => { touched = true; }, { passive: true });
@@ -349,12 +359,6 @@ function draw() {
     }
     requestAnimationFrame(follow);
   })();
-  // 처음 한 번만 천천히 돈다. 손을 대면 멈춘다
-  const controls = graph.controls();
-  if (!calm) {
-    controls.autoRotate = true; controls.autoRotateSpeed = 0.5;
-    document.getElementById("graph").addEventListener("pointerdown", () => { controls.autoRotate = false; }, { once: true });
-  }
   addEventListener("resize", fitStage);
 }
 
