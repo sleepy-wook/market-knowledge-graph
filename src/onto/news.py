@@ -21,6 +21,7 @@ WEEK_CAP = 3
 API = "https://en.wikipedia.org/w/api.php?action=parse&page=Portal:Current_events/{page}&prop=wikitext&format=json"
 PAGE = "https://en.wikipedia.org/wiki/Portal:Current_events/{page}"
 # 위키백과는 이름표 없는 요청(requests 기본 이름표 포함)을 403으로 막고 "이름표를 달라"고 한다 → 하는 일을 적은 이름만(연락처 · 개인 정보 없음)
+# 초당 1회로 받으면 일주일치쯤에서 429로 끊긴다(2026-12 확인) → cli는 6초에 한 번 받는다. 끊겨도 읽은 날은 남아 이어 받는다
 USER_AGENT = "onto-news-sync/0.1 (reads Portal:Current_events once a day)"
 SOURCE = "위키백과 오늘의 사건"
 CATEGORIES = {
