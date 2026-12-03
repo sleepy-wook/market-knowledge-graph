@@ -1,4 +1,4 @@
-"""과제 5: MCP 도구 4개가 DB의 사실을 출처 url과 함께 돌려준다(M5). Postgres(ONTO_TEST_DSN)가 필요하다."""
+"""과제 5: MCP 읽기 도구 4개가 DB의 사실을 출처 url과 함께 돌려준다(M5). Postgres(ONTO_TEST_DSN)가 필요하다."""
 
 import asyncio
 import os
@@ -12,6 +12,7 @@ from onto.ingest import add_company
 from onto.mcp_server import build_server
 
 TOOLS = {"find_company", "recent_filings", "insider_trades", "company_relations"}
+PLAN_TOOLS = {"set_plan", "record_trade", "my_plans"}  # test_plans.py
 
 
 @pytest.fixture
@@ -28,12 +29,12 @@ def call(server, tool: str, **args):
     return asyncio.run(go())
 
 
-def test_four_tools(server):
+def test_tool_names(server):
     async def names():
         async with Client(server) as c:
             return {t.name for t in await c.list_tools()}
 
-    assert asyncio.run(names()) == TOOLS
+    assert asyncio.run(names()) == TOOLS | PLAN_TOOLS
 
 
 def test_find_company_by_old_name(server):

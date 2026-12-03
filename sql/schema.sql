@@ -67,3 +67,34 @@ CREATE TABLE IF NOT EXISTS relation (
 	extracted_by	text NOT NULL,
 	UNIQUE NULLS NOT DISTINCT (cik, relation, object_name, fiscal_year, share, accession)
 );
+
+-- 마일스톤 2: 내 매매 계획 장부. 수량 · 금액 칸은 일부러 없다(공개 화면에 샐 일이 없게).
+-- 계획: 종목마다 '살아 있는' 한 줄. 예: KLAC · 진입 150 · 손절 135 · 익절 180 · 기다림
+CREATE TABLE IF NOT EXISTS trade_plan (
+	id		bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	cik		bigint NOT NULL REFERENCES company(cik),
+	entry	numeric NOT NULL CHECK (entry > 0),
+	stop	numeric NOT NULL CHECK (stop > 0),
+	target	numeric NOT NULL,
+	reason	text,
+	status	text NOT NULL DEFAULT 'waiting' CHECK (status in ('waiting', 'holding', 'closed')),
+	created	date NOT NULL,
+	closed	date,
+	-- 손절 < 진입은 여기서 막지 않는다: 보유 중에 손절을 진입가 위로 올릴 수 있어서(파이썬이 상태를 보고 검사)
+	CHECK (stop < target AND entry < target)
+);
+-- 한 회사에 끝나지 않은 계획은 하나만
+CREATE UNIQUE INDEX IF NOT EXISTS trade_plan_one_open ON trade_plan (cik) WHERE status <> 'closed';
+
+-- 기록: 일이 생길 때마다 한 줄. 고치거나 지우지 않는다
+-- 예: 12-05 change {"stop": ["135", "140"]} "추세 확인" / 12-08 buy 151 / 12-20 sell 178
+CREATE TABLE IF NOT EXISTS trade_plan_event (
+	id			bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	plan_id		bigint NOT NULL REFERENCES trade_plan(id),
+	happened	date NOT NULL,
+	kind		text NOT NULL CHECK (kind in ('set', 'change', 'buy', 'sell')),
+	changes		jsonb,		-- set · change: {"칸": [옛 값, 새 값]} (set은 옛 값이 null)
+	price		numeric,	-- buy · sell: 체결가
+	note		text,
+	CHECK ((kind in ('buy', 'sell')) = (price IS NOT NULL))
+);

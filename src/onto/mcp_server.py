@@ -1,9 +1,10 @@
-"""MCP 서버: 폰 Claude 앱이 부르는 도구 4개.
+"""MCP 서버: 폰 Claude 앱이 부르는 도구(읽기 4개 + 매매 계획 3개)와 로그인 없는 공개 화면(/ · /api/plans).
 
   claude.ai ──https──▶ (Cloudflare 터널) ──▶ 127.0.0.1:8101 (이 프로세스) ──▶ Postgres
 
 인증: GitHub OAuth(FastMCP GitHubProvider) + ONTO_ALLOWED_GITHUB_LOGIN 계정만 허용.
 GitHub 로그인만으로는 아무 GitHub 사용자나 통과하므로 계정 검사가 반드시 붙어 있어야 한다.
+공개 화면은 매매 계획을 읽기만 한다(쓰기는 로그인한 도구로만).
 인증 값이 없으면 켜지지 않는다. --no-auth는 서버 안에서 시험할 때만(127.0.0.1에만 열림).
 """
 
@@ -11,10 +12,11 @@ import argparse
 import os
 from datetime import date, timedelta
 from decimal import Decimal
+from pathlib import Path
 
 from fastmcp import FastMCP
 
-from onto import queries
+from onto import plans, queries
 from onto.db import connect
 
 HOST = "127.0.0.1"  # 터널(cloudflared)만 붙는다. LAN · Tailscale로 직접 열지 않음
@@ -23,7 +25,10 @@ REDIRECT_URIS = ["https://claude.ai/api/mcp/auth_callback", "http://localhost:*"
 NOT_IN_GRAPH = "이 회사는 아직 그래프에 없다. 서버에서 `onto add <TICKER>`로 넣어야 한다."
 
 INSTRUCTIONS = """미국 상장사 지식 그래프(SEC 공시 원문 기반). 모든 사실에 출처 url이 붙어 있다.
-답할 때 출처 url을 함께 보여 줄 것. 숫자는 문자열로 온다(정확한 10진수). 최신 뉴스는 이 도구가 아니라 웹 검색으로."""
+답할 때 출처 url을 함께 보여 줄 것. 숫자는 문자열로 온다(정확한 10진수). 최신 뉴스는 이 도구가 아니라 웹 검색으로.
+매매 계획(set_plan · record_trade · my_plans)은 사용자가 정한 진입 · 손절 · 익절가를 받아 적는 장부다.
+가격을 대신 정하거나 사라 · 팔아라고 권하지 말 것. 계획을 물으면 기억이 아니라 my_plans로 읽을 것."""
+WEB = Path(__file__).parent / "web" / "index.html"
 
 
 def _plain(v):
@@ -43,7 +48,8 @@ def _since(s: str | None, days: int) -> date:
     return date.fromisoformat(s) if s else date.today() - timedelta(days=days)
 
 
-def build_server(dsn: str, **kwargs) -> FastMCP:
+def build_server(dsn: str, fetch=None, **kwargs) -> FastMCP:
+    """fetch(url) -> bytes: 그래프에 없는 회사에 계획을 정할 때 SEC 티커 목록을 받는 데 쓴다(없으면 그 경우 거절)."""
     mcp = FastMCP("wook-ontology", instructions=INSTRUCTIONS, **kwargs)
 
     def lookup(conn, company: str):
@@ -89,6 +95,77 @@ def build_server(dsn: str, **kwargs) -> FastMCP:
             rows = queries.relations(conn, c["ticker"]) if c and c["ticker"] else []
         return _plain({"company": c, "relations": rows, "note": note})
 
+    def write(company: str, work) -> dict:
+        """회사를 찾아(없으면 회사 줄만 만들어) work(conn, cik)를 한 묶음으로 실행. 거절은 ok=False와 이유로."""
+        try:
+            with connect(dsn) as conn:
+                c = queries.find_company(conn, company) or plans.ensure_company(conn, company.strip(), fetch)
+                return _plain({"ok": True, "company": c, **work(conn, c["cik"])})
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+
+    def _day(s: str | None) -> date | None:
+        return date.fromisoformat(s) if s else None
+
+    @mcp.tool
+    def set_plan(
+        company: str,
+        entry: float | None = None,
+        stop: float | None = None,
+        target: float | None = None,
+        reason: str | None = None,
+        on: str | None = None,
+    ) -> dict:
+        """매매 계획을 정하거나 고친다. entry 진입가 · stop 손절가 · target 익절가(달러). 사용자가 말한 값만 적을 것.
+        살아 있는 계획이 없으면 새로 정하고(세 가격 모두 필요), 있으면 준 칸만 고친다(옛 값은 기록에 남는다).
+        reason: 왜 정했는지 · 왜 고쳤는지. on: 'YYYY-MM-DD'(기본 오늘). result: set 새로 정함 | change 고침 | same 그대로.
+        reason은 공개 웹에 그대로 실린다: 수량 · 금액 · 계좌 정보를 적지 말 것."""
+        return write(
+            company,
+            lambda conn, cik: {
+                "result": plans.set_plan(conn, cik, entry=entry, stop=stop, target=target, reason=reason, on=_day(on))
+            },
+        )
+
+    @mcp.tool
+    def record_trade(company: str, side: str, price: float, on: str | None = None, note: str | None = None) -> dict:
+        """실제로 샀다 · 팔았다를 적는다. side: 'buy'(기다림 → 보유) | 'sell'(보유 → 끝남). price: 체결가(달러).
+        on: 'YYYY-MM-DD'(기본 오늘). 한 계획에 한 번 사고 한 번 판다. 수량은 받지 않는다.
+        note는 공개 웹에 그대로 실린다: 수량 · 금액 · 계좌 정보를 적지 말 것."""
+        return write(
+            company,
+            lambda conn, cik: {"status": plans.record_trade(conn, cik, side, price, on=_day(on), note=note)},
+        )
+
+    @mcp.tool
+    def my_plans(status: str = "open") -> dict:
+        """내 매매 계획과 기록. status: 'open'(기다림 waiting + 보유 holding, 기본) | 'closed'(끝남) | 'all'.
+        events: set 정함 · change 고침(changes에 {칸: [옛 값, 새 값]}) · buy · sell(price 체결가).
+        끝난 계획: return_pct 수익률 %, exit: target 익절가 이상 | stop 손절가 이하 | manual 그 사이."""
+        try:
+            with connect(dsn) as conn:
+                return _plain({"plans": plans.list_plans(conn, status)})
+        except ValueError as e:
+            return {"plans": [], "error": str(e)}
+
+    # 공개 화면(로그인 없음): 읽기만. 수량 · 금액은 DB에 없어서 나갈 것이 없다
+    @mcp.custom_route("/", methods=["GET"])
+    async def home(request):
+        from starlette.responses import HTMLResponse
+
+        return HTMLResponse(WEB.read_text(encoding="utf-8"), headers={"Cache-Control": "no-cache"})
+
+    @mcp.custom_route("/api/plans", methods=["GET"])
+    async def api_plans(request):
+        from starlette.concurrency import run_in_threadpool
+        from starlette.responses import JSONResponse
+
+        def read():
+            with connect(dsn) as conn:
+                return _plain({"plans": plans.list_plans(conn, "all")})
+
+        return JSONResponse(await run_in_threadpool(read), headers={"Cache-Control": "no-cache"})
+
     return mcp
 
 
@@ -127,7 +204,13 @@ def main(argv: list[str] | None = None) -> None:
     load_env()
     if not os.environ.get("ONTO_DSN"):
         raise SystemExit("ONTO_DSN이 없다(.env)")
-    server = build_server(os.environ["ONTO_DSN"], **({} if args.no_auth else _github_auth()))
+    from onto.db import apply_schema
+    from onto.sec import SecClient
+
+    with connect(os.environ["ONTO_DSN"]) as conn:  # 새 표가 생긴 판으로 올려도 켜질 때 맞춰진다
+        apply_schema(conn)
+    fetch = SecClient(os.environ["SEC_USER_AGENT"]) if os.environ.get("SEC_USER_AGENT") else None
+    server = build_server(os.environ["ONTO_DSN"], fetch=fetch, **({} if args.no_auth else _github_auth()))
     server.run(transport="http", host=HOST, port=PORT)
 
 
