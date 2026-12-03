@@ -35,7 +35,7 @@
 
 ## 커넥터 하나로 합침 (12-03 밤, 끝남)
 - 주식 MCP 허브(`mcp.wookie.me`)가 이 저장소의 서버를 `onto_` 이름표로 끼운다: 허브 `.env`의 `ONTO_HOME`, 도구만(`build_server(web=False)`)
-- 폰은 `mcp.wookie.me` 커넥터 하나로 주식 도구 23개 + onto 도구 7개. `stock.wookie.me`는 공개 화면(그 주소의 `/mcp`는 폰 확인 뒤 끌지 정함)
+- 폰은 `mcp.wookie.me` 커넥터 하나로 주식 도구 23개 + onto 도구 7개. `stock.wookie.me`는 공개 화면만(`onto-mcp --web-only`, `/mcp` 꺼짐). 임원 매매는 SEC 원문 쪽만 남김
 - 이 저장소를 서버에 올린 뒤에는 `onto-mcp`와 `mcp-hub`를 둘 다 다시 켜야 한다
 
 ## 안 하는 것

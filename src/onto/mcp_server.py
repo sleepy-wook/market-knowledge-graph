@@ -6,6 +6,7 @@
 GitHub 로그인만으로는 아무 GitHub 사용자나 통과하므로 계정 검사가 반드시 붙어 있어야 한다.
 공개 화면은 매매 계획을 읽기만 한다(쓰기는 로그인한 도구로만).
 인증 값이 없으면 켜지지 않는다. --no-auth는 서버 안에서 시험할 때만(127.0.0.1에만 열림).
+--web-only는 공개 화면만 켠다(도구 없음, 인증 값 필요 없음): 도구를 다른 MCP 서버에 끼워 쓸 때.
 """
 
 import argparse
@@ -162,14 +163,19 @@ def build_server(dsn: str, fetch=None, web: bool = True, **kwargs) -> FastMCP:
     if not web:
         return mcp
 
-    # 공개 화면(로그인 없음): 읽기만. 수량은 비중(%)으로만 나간다(list_plans의 private=False)
-    @mcp.custom_route("/", methods=["GET"])
+    for path, handler in _web_handlers(dsn):
+        mcp.custom_route(path, methods=["GET"])(handler)
+    return mcp
+
+
+def _web_handlers(dsn: str) -> list:
+    """공개 화면(로그인 없음): 읽기만. 수량은 비중(%)으로만 나간다(list_plans의 private=False)."""
+
     async def home(request):
         from starlette.responses import HTMLResponse
 
         return HTMLResponse(WEB.read_text(encoding="utf-8"), headers={"Cache-Control": "no-cache"})
 
-    @mcp.custom_route("/api/plans", methods=["GET"])
     async def api_plans(request):
         from starlette.concurrency import run_in_threadpool
         from starlette.responses import JSONResponse
@@ -180,7 +186,15 @@ def build_server(dsn: str, fetch=None, web: bool = True, **kwargs) -> FastMCP:
 
         return JSONResponse(await run_in_threadpool(read), headers={"Cache-Control": "no-cache"})
 
-    return mcp
+    return [("/", home), ("/api/plans", api_plans)]
+
+
+def web_app(dsn: str):
+    """공개 화면만 있는 앱(도구 · /mcp 없음). 도구를 다른 서버(허브)에 끼워 쓰고 이 주소는 화면만 맡을 때."""
+    from starlette.applications import Starlette
+    from starlette.routing import Route
+
+    return Starlette(routes=[Route(path, handler, methods=["GET"]) for path, handler in _web_handlers(dsn)])
 
 
 def _github_auth():
@@ -214,6 +228,7 @@ def main(argv: list[str] | None = None) -> None:
 
     ap = argparse.ArgumentParser(prog="onto-mcp")
     ap.add_argument("--no-auth", action="store_true", help="서버 안 시험용(127.0.0.1). 터널에 붙이지 말 것")
+    ap.add_argument("--web-only", action="store_true", help="공개 화면만(도구 · /mcp 없음)")
     args = ap.parse_args(argv)
     load_env()
     if not os.environ.get("ONTO_DSN"):
@@ -223,6 +238,11 @@ def main(argv: list[str] | None = None) -> None:
 
     with connect(os.environ["ONTO_DSN"]) as conn:  # 새 표가 생긴 판으로 올려도 켜질 때 맞춰진다
         apply_schema(conn)
+    if args.web_only:
+        import uvicorn
+
+        uvicorn.run(web_app(os.environ["ONTO_DSN"]), host=HOST, port=PORT)
+        return
     fetch = SecClient(os.environ["SEC_USER_AGENT"]) if os.environ.get("SEC_USER_AGENT") else None
     server = build_server(os.environ["ONTO_DSN"], fetch=fetch, **({} if args.no_auth else _github_auth()))
     server.run(transport="http", host=HOST, port=PORT)

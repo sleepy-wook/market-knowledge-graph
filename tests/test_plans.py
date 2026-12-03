@@ -8,7 +8,7 @@ import pytest
 from fastmcp import Client
 from starlette.testclient import TestClient
 
-from onto.mcp_server import build_server
+from onto.mcp_server import build_server, web_app
 
 D = date(2026, 12, 3)
 
@@ -140,3 +140,6 @@ def test_p5_public_page_has_no_amounts(server):
     assert web.post("/api/plans").status_code == 405  # 공개 주소로는 읽기만
     tools_only = TestClient(build_server(os.environ["ONTO_TEST_DSN"], web=False).http_app())
     assert tools_only.get("/api/plans").status_code == 404  # 다른 서버에 끼울 때는 화면 길이 없다
+    page_only = TestClient(web_app(os.environ["ONTO_TEST_DSN"]))  # --web-only: 화면만, 도구 길(/mcp)은 없다
+    assert page_only.get("/api/plans").json()["plans"][0]["ticker"] == "KLAC" and page_only.get("/").status_code == 200
+    assert page_only.post("/mcp").status_code == 404
