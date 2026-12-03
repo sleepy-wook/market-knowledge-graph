@@ -11,18 +11,15 @@
 | 3 SEC 받기 · 읽기 · 넣기 | Claude (끝남 12-03) | sec.py, parse.py, ingest.py | - |
 | 4 고객 뽑기 · 인용 검증 | Claude (끝남 12-03) | extract.py, ingest.py | - |
 | 5 읽기 SQL + MCP 도구 | Claude (끝남 12-03) | queries.py, mcp_server.py, test_mcp.py | - |
-| 6 서버 배포 · 폰 연결 | 진행 중: 코드 · DB · 실제 실행 끝남(12-03). 남은 것은 아래 '아침 할 일' | 서버 ~/wook-ontology(GitHub 없이 bundle로 복사), deploy/onto-mcp.service | - |
+| 6 서버 배포 · 폰 연결 | 끝남(12-03): Claude가 배포, 사용자가 OAuth 앱 · 커넥터 · 폰 확인 | 서버 ~/wook-ontology(GitHub 없이 bundle로 복사), deploy/onto-mcp.service | - |
 SQL · 표 개념은 쉬운 예시로 설명하고, 파이썬은 Claude가 쓴 뒤 무엇을 했는지 짧게 설명.
 
-## 아침 할 일 (12-03 밤 작업 뒤)
-사용자:
-1. GitHub OAuth 앱 만들기: https://github.com/settings/applications/new
-   이름 `wook-ontology`, Homepage `https://옛 주소`, Callback `https://옛 주소/auth/callback` → Generate a new client secret
-2. 서버 `~/wook-ontology/.env`에 직접 세 줄 추가: `GITHUB_CLIENT_ID=…` · `GITHUB_CLIENT_SECRET=…` · `ONTO_MCP_BASE_URL=https://옛 주소`
-3. Claude에게 "넣었어"
-Claude: onto-mcp 서비스 설치 · 켜기 → 터널에 옛 주소(→127.0.0.1:8101) + DNS → 밖에서 로그인 없이 401인지 확인
-  (12-03 낮 미리 준비: 터널 설정 후보 `~/.cloudflared/config.yml.onto-candidate`가 `ingress validate` 통과, 아직 적용 안 함. 새벽 백업을 임시 DB에 되살려 줄 수 일치 확인)
-사용자: claude.ai 설정 → 커넥터 → 사용자 지정 커넥터 `https://옛 주소/mcp` → GitHub 로그인 → 폰에서 1 · 3 · 5번 질문(M6)
+## 끝남 (2026-12-03 저녁)
+M1~M6 모두 통과. 폰 Claude 앱에서 KLAC 공시 · 임원 매매 · 큰 고객이 SEC 링크와 함께 나오는 것을 사용자가 확인.
+- 주소: `https://stock.wookie.me/mcp`(사용자 결정: 옛 주소 대신 이 주소, 옛 공개 사이트는 내림). 로그인 없이 401, GitHub OAuth 앱 `wook-ontology`
+- 서버: systemd `onto-mcp`(127.0.0.1:8101), 터널 stock.wookie.me → 8101, 옛 `stock-site` 서비스는 멈추고 꺼 둠(지우지 않음)
+- 매일 03:30 백업, 임시 DB에 되살려 줄 수 일치 확인
+다음: `.claude/plan-m2-draft.md`를 `/wook-plan`으로 다듬어 이 파일을 바꾼다. 큰 그림은 `docs/product.md`.
 
 ## 안 하는 것
 매크로 · 기억 쓰기 도구 · XBRL 재무 · GLEIF · TSMC 6-K · 뉴스, 체험판 웹 · 사무실 캐릭터, 옛 프로젝트 정리
