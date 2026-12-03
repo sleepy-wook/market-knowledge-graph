@@ -46,6 +46,7 @@ def main(argv: list[str] | None = None) -> None:
     f = sub.add_parser("flow-sync", help="원인 사슬: 지표 값 · 물가 발표 · 연준 성명을 받고 성명에서 주장을 뽑는다")
     f.add_argument("--since", type=date.fromisoformat, help="이 날부터(기본 2022-01-01)")
     f.add_argument("--no-llm", action="store_true", help="주장 뽑기는 건너뛴다(AI 키 없이)")
+    f.add_argument("--reread", action="store_true", help="읽은 성명도 다시 읽어 주장을 갈아 끼운다(AI 비용이 든다)")
     args = ap.parse_args(argv)
 
     load_env()
@@ -73,7 +74,12 @@ def main(argv: list[str] | None = None) -> None:
         with connect(os.environ["ONTO_DSN"]) as conn:
             apply_schema(conn)
             stats = flow.sync(
-                conn, fetch, None if args.no_llm else claude_llm(), date.today(), since=args.since or flow.START
+                conn,
+                fetch,
+                None if args.no_llm else claude_llm(),
+                date.today(),
+                since=args.since or flow.START,
+                reread=args.reread,
             )
         print(f"{date.today()} flow-sync: {stats}")
         return

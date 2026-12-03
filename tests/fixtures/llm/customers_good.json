@@ -1,10 +1,55 @@
-{"facts": [
- {"name": "Taiwan Semiconductor Manufacturing Company Limited", "fiscal_year": 2026, "share": ">10%",
-  "quote": "For the fiscal years ended June 30, 2026, 2025 and 2024, the following customers each accounted for more than 10% of total revenues, primarily in the Semiconductor Process Control segment:"},
- {"name": "Taiwan Semiconductor Manufacturing Company Limited", "fiscal_year": 2025, "share": ">10%",
-  "quote": "For the fiscal years ended June 30, 2026, 2025 and 2024, the following customers each accounted for more than 10% of total revenues, primarily in the Semiconductor Process Control segment:"},
- {"name": "Taiwan Semiconductor Manufacturing Company Limited", "fiscal_year": 2024, "share": ">10%",
-  "quote": "For the fiscal years ended June 30, 2026, 2025 and 2024, the following customers each accounted for more than 10% of total revenues, primarily in the Semiconductor Process Control segment:"},
- {"name": null, "fiscal_year": 2026, "share": "approximately 19%",
-  "quote": "In each of the fiscal years ended June 30, 2026 and 2025, one customer accounted for approximately 19% of total revenues."}
-]}
+{
+ "facts": [
+  {
+   "name": "Taiwan Semiconductor Manufacturing Company Limited",
+   "fiscal_year": 2026,
+   "share": ">10%",
+   "quote": "For the fiscal years ended June 30, 2026, 2025 and 2024, the following customers each accounted for more than 10% of total revenues, primarily in the Semiconductor Process Control segment:"
+  },
+  {
+   "name": "Taiwan Semiconductor Manufacturing Company Limited",
+   "fiscal_year": 2025,
+   "share": ">10%",
+   "quote": "For the fiscal years ended June 30, 2026, 2025 and 2024, the following customers each accounted for more than 10% of total revenues, primarily in the Semiconductor Process Control segment:"
+  },
+  {
+   "name": "Taiwan Semiconductor Manufacturing Company Limited",
+   "fiscal_year": 2024,
+   "share": ">10%",
+   "quote": "For the fiscal years ended June 30, 2026, 2025 and 2024, the following customers each accounted for more than 10% of total revenues, primarily in the Semiconductor Process Control segment:"
+  },
+  {
+   "name": null,
+   "fiscal_year": 2026,
+   "share": "approximately 19%",
+   "quote": "In each of the fiscal years ended June 30, 2026 and 2025, one customer accounted for approximately 19% of total revenues."
+  }
+ ],
+ "exposures": [
+  {
+   "series": "policy",
+   "strength": 2,
+   "quote": "The tightening of credit markets, rising interest rates and concerns regarding the availability of credit can make it more difficult for our customers to raise capital, whether debt or equity, to finance their purchases of capital equipment, including the products we sell."
+  },
+  {
+   "series": "dollar",
+   "strength": 2,
+   "quote": "We are exposed to financial market risks, including changes in interest rates, foreign currency exchange rates and marketable equity security prices."
+  },
+  {
+   "series": "cpi",
+   "strength": 1,
+   "quote": "Rising inflation and fluctuations in interest and currency exchange rates may adversely impact our ability to compete on price with local providers or the value of revenues we generate from our international business."
+  },
+  {
+   "series": "tariffs",
+   "strength": 3,
+   "quote": "We are exposed to financial market risks, including changes in interest rates, foreign currency exchange rates and marketable equity security prices."
+  },
+  {
+   "series": "brent",
+   "strength": 3,
+   "quote": "Higher oil prices reduced our gross margin by two points in fiscal 2026."
+  }
+ ]
+}

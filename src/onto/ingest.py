@@ -4,7 +4,7 @@ import json
 import re
 from datetime import date
 
-from onto.extract import extract_customers, html_to_text
+from onto.extract import EXPOSURE_TARGETS, extract_customers, extract_exposures, html_to_text
 from onto.parse import parse_form4, parse_submissions
 from onto.sec import TICKERS_URL, submissions_url
 
@@ -39,10 +39,11 @@ def add_company(conn, ticker: str, fetch, llm, since: date) -> dict:
     - fetch(url) -> bytes, llm(prompt) -> str (테스트는 가짜를 넘긴다)
     - 큰 고객은 회사 노드로 만들되 그 회사의 공시는 받지 않는다(물어본 회사만 받는 원칙)
       SEC 티커 목록에 있는 회사면 cik를 이어 붙인다(이름이 달라도: 'Company Limited' vs 'CO LTD')
+    - 최신 10-K에서 회사가 "금리 · 물가 · 에너지 · 환율에 영향받는다"고 쓴 문장도 뽑는다(그 지표가 DB에 있을 때만 들어간다)
     - 두 번 돌려도 줄이 늘지 않는다. 이미 넣은 Form 4와 이미 뽑은 10-K는 다시 받지 않는다(AI 비용도 0)
     돌려주는 값: {"inserted": {"companies", "former_names", "filings", "insider_trades", "relations"}, "rejected": n}
     """
-    n = dict.fromkeys(("companies", "former_names", "filings", "insider_trades", "relations"), 0)
+    n = dict.fromkeys(("companies", "former_names", "filings", "insider_trades", "relations", "exposures"), 0)
     rejected = 0
 
     # 1. 티커 → cik (SEC 전체 목록)
@@ -96,9 +97,16 @@ def add_company(conn, ticker: str, fetch, llm, since: date) -> dict:
     tenks = sorted((f for f in filings if f["form"] == "10-K"), key=lambda f: f["filed"])
     if tenks:
         tenk = tenks[-1]
+        text = None
+
+        def body() -> str:  # 10-K는 필요할 때 한 번만 받는다
+            nonlocal text
+            text = text or html_to_text(fetch(tenk["url"]).decode("utf-8", "replace"))
+            return text
+
         already = conn.execute("SELECT 1 FROM relation WHERE accession = %s LIMIT 1", (tenk["accession"],)).fetchone()
         if not already:
-            kept, bad = extract_customers(html_to_text(fetch(tenk["url"]).decode("utf-8", "replace")), llm)
+            kept, bad = extract_customers(body(), llm)
             rejected = len(bad)
             for fact in kept:
                 obj = by_name.get(name_key(fact["name"])) if fact["name"] else None
@@ -124,6 +132,28 @@ def add_company(conn, ticker: str, fetch, llm, since: date) -> dict:
                         getattr(llm, "model", "unknown"),
                     ),
                 )
+
+        # 5. 영향받는 지표: 같은 10-K. 지표가 아직 없으면(flow-sync 전) 건너뛰고 다음에 뽑는다
+        have = {r["id"] for r in conn.execute("SELECT id FROM series")} & set(EXPOSURE_TARGETS)
+        done = conn.execute("SELECT 1 FROM exposure WHERE accession = %s LIMIT 1", (tenk["accession"],)).fetchone()
+        if have and not done:
+            kept, bad = extract_exposures(body(), llm)
+            rejected += len(bad)
+            for e in kept:
+                if e["series"] in have:
+                    n["exposures"] += _run(
+                        conn,
+                        "INSERT INTO exposure (cik, series_id, strength, quote, accession, extracted_by) "
+                        "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                        (
+                            cik,
+                            e["series"],
+                            e["strength"],
+                            e["quote"],
+                            tenk["accession"],
+                            getattr(llm, "model", "unknown"),
+                        ),
+                    )
 
     conn.commit()
     return {"inserted": n, "rejected": rejected}

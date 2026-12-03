@@ -1,7 +1,7 @@
 {"claims": [
- {"from": "cpi_energy", "to": "cpi", "kind": "cause", "quote": "Inflation remains elevated relative to the Committee's 2 percent goal, in part reflecting supply shocks that have driven price increases in certain sectors, including energy."},
- {"from": "cpi", "to": "decision", "kind": "cause", "quote": "Inflation remains elevated. Today's policy action will support a timelier return to the Committee's 2 percent goal."},
- {"from": "news-2026-03-01-1", "to": "decision", "kind": "mention", "quote": "The implications of developments in the Middle East for the U.S. economy are uncertain."},
- {"from": "rate_hike_cycle", "to": "decision", "kind": "cause", "quote": "Inflation remains elevated."},
- {"from": "brent", "to": "cpi", "kind": "cause", "quote": "Higher oil prices pushed inflation up sharply."}
+ {"from": "cpi_energy", "to": "cpi", "strength": 2, "quote": "Inflation remains elevated relative to the Committee's 2 percent goal, in part reflecting supply shocks that have driven price increases in certain sectors, including energy."},
+ {"from": "cpi", "to": "decision", "strength": 3, "quote": "Inflation remains elevated. Today's policy action will support a timelier return to the Committee's 2 percent goal."},
+ {"from": "news-2026-03-01-1", "to": "decision", "strength": 1, "quote": "The implications of developments in the Middle East for the U.S. economy are uncertain."},
+ {"from": "rate_hike_cycle", "to": "decision", "strength": 3, "quote": "Inflation remains elevated."},
+ {"from": "brent", "to": "cpi", "strength": 3, "quote": "Higher oil prices pushed inflation up sharply."}
 ]}

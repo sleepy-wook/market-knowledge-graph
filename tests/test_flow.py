@@ -1,15 +1,12 @@
-"""마일스톤 4: 원인 사슬 타임라인(C1~C5). Postgres(ONTO_TEST_DSN)가 필요하다.
+"""원인 사슬 자료: 날짜 기준 읽기 · 성명에서 주장 뽑기. Postgres(ONTO_TEST_DSN)가 필요하다.
 자료는 2026년치 실제 응답을 녹화한 것(FRED CSV · 발표 일정 · 연준 성명 7건)."""
 
-import os
 from datetime import date
 
 import pytest
 from conftest import make_llm
-from starlette.testclient import TestClient
 
 from onto import flow
-from onto.mcp_server import web_app
 
 SINCE, TODAY = date(2026, 1, 1), date(2026, 12, 3)
 NPR = "https://www.npr.org/2026/03/01/nx-s1-5731584/oil-prices-iran-us-israel-attacks-war"
@@ -103,22 +100,3 @@ def test_manual_entries_are_checked(db, chain):
     assert (
         flow.add_claim(db, "news-2026-03-01-1", "brent", NPR, "NPR", date(2026, 3, 1)) is False
     )  # 같은 출처의 같은 주장
-
-
-def test_c4_c5_public_api(db, chain):
-    web = TestClient(web_app(os.environ["ONTO_TEST_DSN"]))
-    r = web.get("/api/flow")
-    data = r.json()
-    ends = {"series:" + s["id"] for s in data["series"]} | {"event:" + e["key"] for e in data["events"]}
-    assert data["claims"] and all(c["from"] in ends and c["to"] in ends for c in data["claims"])
-    assert all(c["url"].startswith("https://") and c["source"] for c in data["claims"])
-    assert all(e["url"].startswith("https://") for e in data["events"])
-
-    def keys(v):
-        if isinstance(v, dict):
-            return set(v) | {k for x in v.values() for k in keys(x)}
-        return {k for x in v for k in keys(x)} if isinstance(v, list) else set()
-
-    assert not keys(data) & {"qty", "shares", "entry", "stop", "target", "reason", "weight", "account"}
-    april = web.get("/api/flow?asof=2026-04-15").json()
-    assert len(april["events"]) < len(data["events"]) and web.get("/api/flow?asof=nonsense").status_code == 400

@@ -155,3 +155,16 @@ CREATE TABLE IF NOT EXISTS claim (
 	CHECK (NOT verified OR quote IS NOT NULL),
 	UNIQUE NULLS NOT DISTINCT (from_event, from_series, to_event, to_series, url)
 );
+
+-- 마일스톤 5: 선의 세기. 3 직접 원인 · 2 여러 원인 중 하나 · 1 언급만(kind = mention). 옛 줄은 비어 있을 수 있다
+ALTER TABLE claim ADD COLUMN IF NOT EXISTS strength smallint CHECK (strength BETWEEN 1 AND 3);
+-- 회사가 10-K에서 "이 지표에 영향받는다"고 쓴 것(지표 → 회사). 인용문은 원문에 그대로 있는 것만
+CREATE TABLE IF NOT EXISTS exposure (
+	cik			bigint NOT NULL REFERENCES company(cik),
+	series_id	text NOT NULL REFERENCES series(id),
+	strength	smallint NOT NULL CHECK (strength BETWEEN 1 AND 3),
+	quote		text NOT NULL,
+	accession	text NOT NULL REFERENCES filing(accession),
+	extracted_by	text NOT NULL,
+	PRIMARY KEY (cik, series_id, accession)
+);

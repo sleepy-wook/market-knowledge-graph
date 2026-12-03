@@ -17,7 +17,7 @@ from pathlib import Path
 
 from fastmcp import FastMCP
 
-from onto import flow, plans, queries
+from onto import flow, graph, plans, queries
 from onto.db import connect
 
 HOST = "127.0.0.1"  # 터널(cloudflared)만 붙는다. LAN · Tailscale로 직접 열지 않음
@@ -188,15 +188,15 @@ def build_server(dsn: str, fetch=None, web: bool = True, **kwargs) -> FastMCP:
 
     @mcp.tool
     def add_claim(
-        from_: str, to: str, url: str, source: str, stated: str, kind: str = "cause", quote: str | None = None
+        from_: str, to: str, url: str, source: str, stated: str, strength: int = 2, quote: str | None = None
     ) -> dict:
         """출처가 "from → to"라고 말한 것을 선으로 잇는다(공개 화면에 실린다). 양 끝은 이미 있는 점만:
         지표 brent(유가) · cpi_energy(에너지 물가) · cpi(소비자물가) · policy(기준금리) · y2(2년물) 또는 사건 key.
-        kind: cause(원인이라고 말함) | mention(언급만). stated: 출처가 그렇게 말한 날. url · source: 그 출처.
+        strength: 3 직접 원인이라고 말함 · 2 여러 원인 중 하나 · 1 언급만. stated: 출처가 그렇게 말한 날. url · source: 그 출처.
         출처가 직접 말한 연결만 넣을 것(추론 금지). quote는 정부 · 연준 같은 공공 문서의 짧은 문장만, 기사는 비울 것.
         added가 false면 같은 출처의 같은 주장이 이미 있다."""
         return flow_write(
-            lambda conn: {"added": flow.add_claim(conn, from_, to, url, source, _day(stated), kind, quote)}
+            lambda conn: {"added": flow.add_claim(conn, from_, to, url, source, _day(stated), strength, quote)}
         )
 
     if not web:
@@ -208,8 +208,8 @@ def build_server(dsn: str, fetch=None, web: bool = True, **kwargs) -> FastMCP:
 
 
 def _web_handlers(dsn: str) -> list:
-    """공개 화면(로그인 없음): 읽기만. / 흐름 · /plans 계획 · /market 시장, 자료는 /api/flow · /api/plans.
-    /api/flow는 지표 · 사건 · 출처 달린 주장만(?asof=YYYY-MM-DD로 그날까지 알려진 것만),
+    """공개 화면(로그인 없음): 읽기만. / 흐름 · /plans 계획 · /market 시장, 자료는 /api/graph · /api/plans.
+    /api/graph는 그날의 점 · 출처 달린 선 · 점수(?asof=YYYY-MM-DD, 기본 오늘),
     /api/plans의 수량은 비중(%)으로만 나간다(list_plans의 private=False)."""
     from starlette.concurrency import run_in_threadpool
     from starlette.responses import JSONResponse, Response
@@ -239,7 +239,7 @@ def _web_handlers(dsn: str) -> list:
     return [
         *((path, page(name)) for path, name in PAGES.items()),
         ("/api/plans", api(lambda conn, request: {"plans": plans.list_plans(conn, "all")})),
-        ("/api/flow", api(lambda conn, request: flow.read(conn, _day(request.query_params.get("asof"))))),
+        ("/api/graph", api(lambda conn, request: graph.read(conn, _day(request.query_params.get("asof"))))),
     ]
 
 

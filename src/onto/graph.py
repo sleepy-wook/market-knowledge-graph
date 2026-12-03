@@ -1,0 +1,204 @@
+"""그날의 그래프: 점, 그날 살아 있는 선, 점의 점수. 날짜를 바꾸면 그날까지 알려진 것만으로 다시 계산한다.
+
+점    지표 · 연준(회의마다가 아니라 하나) · 손으로 넣은 사건(최근 1년) · 회사 · 큰 고객
+선    연준 선은 그날 기준 가장 최근에 읽은 성명이 말할 때만, 10-K 선(고객 · 영향받는 지표)은 그날 기준 최근 10-K 것만,
+      손으로 넣은 선은 남되 1년에 걸쳐 흐려진다
+점수  (연결 + 움직임 + 최근성) ÷ 3. 셋 다 0~1이고 세면 나오는 숫자다(AI가 매기지 않는다)
+"""
+
+from datetime import date, timedelta
+
+from onto import flow
+from onto.sec import archive_url
+
+SPAN = 91  # 움직임을 재는 기간(날)
+BIG_MOVE = 3  # 평소 움직임의 이 배수면 움직임 1
+FULL_WEIGHT = 9  # 선 무게 합이 이만큼이면 연결 1(센 선 셋)
+RECENT_DAYS = 180  # 마지막 새 사실에서 이만큼 지나면 최근성 0
+FADE_DAYS, FADE_FLOOR = 365, 0.25  # 손으로 넣은 선이 흐려지는 기간과 바닥
+NEWS_DAYS = 365  # 손으로 넣은 사건이 그래프에 남는 기간
+_EVER = date(1900, 1, 1)
+
+
+def _value(points: list, d: date):
+    """d까지 알려진 마지막 값(없으면 None). points: [[알려진 날, 값]] 날짜 순."""
+    v = None
+    for known, value in points:
+        if known > d:
+            break
+        v = value
+    return v
+
+
+def _scale(points: list, asof: date) -> float:
+    """평소 움직임: 그날까지 30일마다 잰 SPAN일 변화 크기의 평균. 잰 것이 6개가 안 되면 0(움직임을 매기지 않는다)."""
+    if not points:
+        return 0.0
+    moves, t = [], points[0][0] + timedelta(days=SPAN)
+    while t <= asof:
+        a, b = _value(points, t - timedelta(days=SPAN)), _value(points, t)
+        if a is not None and b is not None:
+            moves.append(abs(b - a))
+        t += timedelta(days=30)
+    return sum(moves) / len(moves) if len(moves) >= 6 else 0.0
+
+
+def _move(points: list, a: date, b: date, asof: date) -> float:
+    """a에서 b까지 움직인 폭을 평소 움직임의 BIG_MOVE배로 나눈 것(0~1)."""
+    va, vb, scale = _value(points, a), _value(points, b), _scale(points, asof)
+    if va is None or vb is None or not scale:
+        return 0.0
+    return min(1.0, abs(vb - va) / (scale * BIG_MOVE))
+
+
+def read(conn, asof: date | None = None, today: date | None = None) -> dict:
+    """asof(기본: 오늘)의 그래프.
+    {"asof", "first", "last", "nodes": [{"id", "type", "label", "score", "parts": {"links", "move", "recent"}, ...}],
+     "links": [{"from", "to", "kind", "strength", "pull"(세기 × 흐림), "stated", "quote", "verified", "source", "url"}]}
+    type: indicator · fed · event · company · customer. kind: fed(성명) · article(손으로 넣음) · customer · exposure(10-K).
+    수량 · 금액 · 계좌는 나가지 않는다(계획은 '계획 있는 종목' 표시만)."""
+    today = today or date.today()
+    asof = min(asof or today, today)
+    data = flow.read(conn, asof, since=_EVER)
+    points = {s["id"]: [[k, float(v)] for k, v in s["points"]] for s in data["series"]}
+    events = {"event:" + e["key"]: e for e in data["events"]}
+    nodes: dict[str, dict] = {}
+    own: dict[str, date] = {}  # 점 자신의 마지막 새 사실(사건 날 · 결정 날 · 공시 날)
+
+    # 점: 지표
+    for s in data["series"]:
+        pts = points[s["id"]]
+        now = _value(pts, asof)
+        if now is None:
+            continue
+        before = _value(pts, asof - timedelta(days=SPAN))
+        year = [p for p in pts if p[0] > asof - timedelta(days=365)]
+        nodes["series:" + s["id"]] = {
+            "type": "indicator", "label": s["name"], "value": now, "unit": s["unit"],
+            "change": None if before is None else round(now - before, 2),
+            "spark": [[k, v] for k, v in year[:: max(1, len(year) // 60)]],
+            "source": s["source"], "url": s["url"],
+        }  # fmt: skip
+
+    # 점: 연준(가장 최근 결정을 적는다)과 최근 1년의 손으로 넣은 사건
+    fomc = [e for e in data["events"] if e["kind"] == "fomc"]
+    if fomc:
+        last = fomc[-1]
+        nodes["fed"] = {"type": "fed", "label": "연준", "title": last["title"], "date": last["happened"],
+                        "source": last["source"], "url": last["url"]}  # fmt: skip
+        own["fed"] = last["happened"]
+    for ref, e in events.items():
+        if e["kind"] == "news" and e["happened"] > asof - timedelta(days=NEWS_DAYS):
+            nodes[ref] = {"type": "event", "label": e["title"], "date": e["happened"],
+                          "source": e["source"], "url": e["url"]}  # fmt: skip
+            own[ref] = e["happened"]
+
+    # 점: 공시를 받은 회사(그날까지 공시가 하나라도 있는 회사). 끝나지 않은 계획이 있으면 표시
+    planned = {
+        r["cik"]
+        for r in conn.execute(
+            "SELECT cik FROM trade_plan WHERE created <= %s AND (closed IS NULL OR closed > %s)", (asof, asof)
+        )
+    }
+    for r in conn.execute(
+        "SELECT c.cik, c.ticker, c.name, max(f.filed) AS filed FROM company c JOIN filing_company fc USING (cik) "
+        "JOIN filing f USING (accession) WHERE f.filed <= %s GROUP BY c.cik, c.ticker, c.name ORDER BY c.cik",
+        (asof,),
+    ).fetchall():
+        ref = f"company:{r['cik']}"
+        nodes[ref] = {"type": "company", "label": r["ticker"] or r["name"], "name": r["name"],
+                      "plan": r["cik"] in planned, "date": r["filed"]}  # fmt: skip
+        own[ref] = r["filed"]
+
+    def end(ref: str) -> str | None:
+        """주장의 끝을 그래프의 점으로: 연준 결정은 연준 점, 물가 발표는 소비자물가 점. 그래프에 없는 점이면 None."""
+        if ref in events and events[ref]["kind"] == "fomc":
+            ref = "fed"
+        elif ref in events and events[ref]["kind"] == "cpi":
+            ref = "series:cpi"
+        return ref if ref in nodes else None
+
+    links: dict[tuple, dict] = {}
+
+    def link(a, b, kind, strength, weight, stated, quote, verified, source, url, **more):
+        if a and b and a != b and weight > links.get((a, b, kind), {"pull": 0})["pull"]:
+            links[(a, b, kind)] = {"from": a, "to": b, "kind": kind, "strength": strength, "pull": round(weight, 3),
+                                   "stated": stated, "quote": quote, "verified": verified, "source": source,
+                                   "url": url, **more}  # fmt: skip
+
+    # 선: 연준. 그날 기준 가장 최근에 읽은 성명이 말하는 것만 살아 있다
+    read_one = conn.execute(
+        "SELECT url FROM event WHERE kind = 'fomc' AND read_at IS NOT NULL AND happened <= %s "
+        "ORDER BY happened DESC LIMIT 1",
+        (asof,),
+    ).fetchone()
+    for c in data["claims"]:
+        strength = c["strength"] or (1 if c["kind"] == "mention" else 2)
+        if c["verified"]:
+            if read_one and c["url"] == read_one["url"]:
+                link(end(c["from"]), end(c["to"]), "fed", strength, strength, c["stated"], c["quote"], True,
+                     c["source"], c["url"])  # fmt: skip
+        else:  # 손으로 넣은 선: 1년에 걸쳐 흐려진다
+            fade = max(FADE_FLOOR, 1 - (asof - c["stated"]).days / FADE_DAYS)
+            link(end(c["from"]), end(c["to"]), "article", strength, strength * fade, c["stated"], c["quote"], False,
+                 c["source"], c["url"])  # fmt: skip
+
+    # 선: 10-K. 회사마다 그날 기준 가장 최근 10-K에서 뽑은 것만
+    for table in ("relation", "exposure"):
+        rows = conn.execute(
+            f"SELECT t.*, f.filed, f.document FROM {table} t JOIN filing f USING (accession) "
+            f"WHERE f.filed <= %s AND f.filed = (SELECT max(f2.filed) FROM {table} t2 JOIN filing f2 USING (accession) "
+            "WHERE t2.cik = t.cik AND f2.filed <= %s) ORDER BY t.cik, f.filed",
+            (asof, asof),
+        ).fetchall()
+        if table == "exposure":
+            for r in rows:
+                link(end("series:" + r["series_id"]), end(f"company:{r['cik']}"), "exposure", r["strength"],
+                     r["strength"], r["filed"], r["quote"], True, "10-K",
+                     archive_url(r["cik"], r["accession"], r["document"]))  # fmt: skip
+            continue
+        latest: dict[tuple, dict] = {}  # 고객마다 가장 최근 회계연도 한 줄
+        for i, r in enumerate(rows):
+            who = f"company:{r['object_cik']}" if r["object_cik"] else f"name:{r['object_name']}" if r["object_name"] \
+                else f"anon:{r['cik']}:{r['share']}"  # fmt: skip
+            if (r["cik"], who) not in latest or r["fiscal_year"] > latest[(r["cik"], who)]["fiscal_year"]:
+                latest[(r["cik"], who)] = r
+        names = {r["cik"]: r for r in conn.execute("SELECT cik, ticker, name FROM company").fetchall()}
+        for (cik, who), r in latest.items():
+            if who not in nodes:
+                c = names.get(r["object_cik"])
+                label = (c["ticker"] or c["name"]) if c else r["object_name"] or "이름 미공개 고객"
+                nodes[who] = {"type": "customer", "label": label, "name": c["name"] if c else r["object_name"]}
+            link(who, end(f"company:{cik}"), "customer", 3, 3, r["filed"], r["quote"], True, "10-K",
+                 archive_url(cik, r["accession"], r["document"]), share=r["share"], fiscal_year=r["fiscal_year"])  # fmt: skip
+
+    # 날짜 막대의 왼쪽 끝: 지표 값이 있는 첫날(그 앞은 그릴 것이 없다)
+    oldest = conn.execute("SELECT min(known) AS d FROM observation").fetchone()["d"]
+
+    # 점수
+    out_links = sorted(links.values(), key=lambda x: (x["from"], x["to"], x["kind"]))
+    for ref, n in nodes.items():
+        mine = [x for x in out_links if ref in (x["from"], x["to"])]
+        connected = min(1.0, sum(x["pull"] for x in mine) / FULL_WEIGHT)
+        if n["type"] == "indicator":
+            move = _move(points[ref[7:]], asof - timedelta(days=SPAN), asof, asof)
+        elif n["type"] == "fed":
+            move = _move(points.get("policy", []), asof - timedelta(days=SPAN), asof, asof)
+        elif n["type"] == "event":  # 사건: 이어진 지표가 사건 뒤 SPAN일 안에 움직인 폭
+            day = n["date"]
+            move = max(
+                (_move(points[x["to"][7:]], day - timedelta(days=1), min(asof, day + timedelta(days=SPAN)), asof)
+                 for x in mine if x["from"] == ref and x["to"].startswith("series:")),
+                default=0.0,
+            )  # fmt: skip
+        else:
+            move = 0.0  # 회사: 가격을 다루지 않는다
+        facts = [x["stated"] for x in mine] + ([own[ref]] if ref in own else [])
+        recent = max(0.0, 1 - (asof - max(facts)).days / RECENT_DAYS) if facts else 0.0
+        n["parts"] = {"links": round(connected, 3), "move": round(move, 3), "recent": round(recent, 3)}
+        n["score"] = round((connected + move + recent) / 3, 3)
+    return {
+        "asof": asof, "first": max(flow.START, oldest or flow.START), "last": today,
+        "nodes": [{"id": ref, **n} for ref, n in nodes.items()],
+        "links": out_links,
+    }  # fmt: skip

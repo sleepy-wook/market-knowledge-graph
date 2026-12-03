@@ -17,21 +17,26 @@ from onto.extract import _json, html_to_text, verify_quote
 
 START = date(2022, 1, 1)
 FRED_CSV = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={id}&cosd={since}"
-# rid 10 = 소비자물가 발표. 지난 발표일 전부(FRED 발표 달력은 지난해까지만 보여 준다)
-CPI_RELEASES = "https://alfred.stlouisfed.org/release/downloaddates?rid=10&ff=txt"
+# 지난 발표일 전부(FRED 발표 달력은 지난해까지만 보여 준다). rid 10 = 소비자물가, 50 = 고용
+RELEASES = "https://alfred.stlouisfed.org/release/downloaddates?rid={rid}&ff=txt"
+HISTORY = 24  # since보다 이만큼(달) 앞에서부터 받는다: 전년 대비 계산과 '평소 움직임' 기준용
 FOMC_CALENDAR = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
 FOMC_URL = "https://www.federalreserve.gov/newsevents/pressreleases/monetary{ymd}a.htm"
 CPI_URL = "https://www.bls.gov/news.release/archives/cpi_{mdy}.htm"
 
-# id: (FRED 이름, 화면 이름, 단위, 원자료를 낸 곳, 월간인가). 월간은 지수로 저장하고 읽을 때 전년 대비 %로 바꾼다
+# id: (FRED 이름, 화면 이름, 단위, 원자료를 낸 곳, 월간이면 발표 번호(rid), 전년 대비로 읽는가)
+# 월간 값은 발표일에야 알려진다. 전년 대비로 읽는 것은 지수로 저장하고 읽을 때 %로 바꾼다
 SERIES = {
-    "brent": ("DCOILBRENTEU", "브렌트유", "달러", "EIA", False),
-    "cpi_energy": ("CPIENGSL", "에너지 물가", "전년 대비 %", "BLS", True),
-    "cpi": ("CPIAUCSL", "소비자물가", "전년 대비 %", "BLS", True),
-    "policy": ("DFEDTARU", "기준금리 상단", "%", "연준", False),
-    "y2": ("DGS2", "2년물 국채 금리", "%", "연준 H.15", False),
+    "brent": ("DCOILBRENTEU", "브렌트유", "달러", "EIA", None, False),
+    "cpi_energy": ("CPIENGSL", "에너지 물가", "전년 대비 %", "BLS", 10, True),
+    "cpi": ("CPIAUCSL", "소비자물가", "전년 대비 %", "BLS", 10, True),
+    "policy": ("DFEDTARU", "기준금리 상단", "%", "연준", None, False),
+    "y2": ("DGS2", "2년물 국채 금리", "%", "연준 H.15", None, False),
+    "y10": ("DGS10", "10년물 국채 금리", "%", "연준 H.15", None, False),
+    "dollar": ("DTWEXBGS", "달러 지수", "지수", "연준 H.10", None, False),
+    "unrate": ("UNRATE", "실업률", "%", "BLS", 50, False),
 }
-MONTHLY = {k for k, v in SERIES.items() if v[4]}
+YOY = {k for k, v in SERIES.items() if v[5]}
 
 _RELEASE_DAY = re.compile(r"^(\d{4}-\d{2}-\d{2})\s*$", re.MULTILINE)
 _STATEMENT = re.compile(r"pressreleases/monetary(\d{8})a\.htm")
@@ -49,13 +54,15 @@ Items (use these ids only, never invent one):
 - cpi: consumer price inflation in the United States
 - cpi_energy: energy prices
 - brent: crude oil prices
+- unrate: unemployment and labor market conditions
 {events}
 Reply with JSON only, no other text:
-{{"claims": [{{"from": id, "to": id, "kind": "cause" | "mention", "quote": str}}]}}
+{{"claims": [{{"from": id, "to": id, "strength": 1 | 2 | 3, "quote": str}}]}}
 
 Rules:
-- cause: the text says `from` drove, contributed to, or is a reason for `to`.
-- mention: the text names `from` as relevant to `to` but states no effect (for example, says its implications are uncertain).
+- strength 3: the text says `from` is the direct or main reason for `to`.
+- strength 2: the text says `from` is one of several reasons for `to`, or contributed in part.
+- strength 1: the text names `from` as relevant to `to` but states no effect (for example, says its implications are uncertain).
 - Only links the text states. Do not infer a link from general knowledge.
 - quote: a contiguous passage of at most 300 characters copied EXACTLY from the text that states the link.
 - If the text states no such link, reply {{"claims": []}}.
@@ -100,19 +107,21 @@ def _statement_body(text: str) -> str:
 
 def extract_claims(text: str, day: date, allowed: dict[str, str], llm) -> tuple[list[dict], list[dict]]:
     """(통과, 거절). allowed: {id: 설명} 중 지표 · decision 말고 더 쓸 수 있는 사건들.
-    거절 이유: unknown_id(없는 점) · same_ends · bad_kind · quote_not_found(인용문이 원문에 없음)."""
-    ids = {"decision", "cpi", "cpi_energy", "brent", *allowed}
+    통과한 것: {"from", "to", "strength"(1~3), "kind"(strength 1이면 mention, 아니면 cause), "quote"}.
+    거절 이유: unknown_id(없는 점) · same_ends · bad_strength · quote_not_found(인용문이 원문에 없음)."""
+    ids = {"decision", "cpi", "cpi_energy", "brent", "unrate", *allowed}
     events = "".join(f"- {k}: {v}\n" for k, v in allowed.items())
     answer = llm(PROMPT.format(day=day, events=events, text=_statement_body(text)))
     kept, rejected = [], []
     for c in _json(answer).get("claims", []):
-        c = {"from": c.get("from"), "to": c.get("to"), "kind": c.get("kind"), "quote": c.get("quote") or ""}
+        c = {"from": c.get("from"), "to": c.get("to"), "strength": c.get("strength"), "quote": c.get("quote") or ""}
+        c["kind"] = "mention" if c["strength"] == 1 else "cause"
         if c["from"] not in ids or c["to"] not in ids:
             rejected.append({**c, "reason": "unknown_id"})
         elif c["from"] == c["to"]:
             rejected.append({**c, "reason": "same_ends"})
-        elif c["kind"] not in ("cause", "mention"):
-            rejected.append({**c, "reason": "bad_kind"})
+        elif c["strength"] not in (1, 2, 3):
+            rejected.append({**c, "reason": "bad_strength"})
         elif not verify_quote(c["quote"], text):
             rejected.append({**c, "reason": "quote_not_found"})
         else:
@@ -132,11 +141,12 @@ def _end(conn, ref: str, this: int | None = None) -> tuple[int | None, str | Non
     return e["id"], None
 
 
-def _add_claim(conn, a, b, kind, stated, quote, verified, source, url, by=None) -> int:
+def _add_claim(conn, a, b, strength, stated, quote, verified, source, url, by=None) -> int:
+    """strength 1은 언급만(mention), 2 · 3은 원인(cause)."""
     return conn.execute(
-        "INSERT INTO claim (from_event, from_series, to_event, to_series, kind, stated, quote, verified, source, url, "
-        "extracted_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
-        (*a, *b, kind, stated, quote, verified, source, url, by),
+        "INSERT INTO claim (from_event, from_series, to_event, to_series, kind, strength, stated, quote, verified, "
+        "source, url, extracted_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+        (*a, *b, "mention" if strength == 1 else "cause", strength, stated, quote, verified, source, url, by),
     ).rowcount
 
 
@@ -160,32 +170,33 @@ def _months_back(d: date, n: int) -> date:
     return date(y, m + 1, 1)
 
 
-def sync(conn, fetch, llm, today: date, since: date = START) -> dict:
+def sync(conn, fetch, llm, today: date, since: date = START, reread: bool = False) -> dict:
     """지표 값 · 물가 발표 · 연준 성명을 받아 넣고, 아직 안 읽은 성명에서 주장을 뽑는다. 두 번 돌려도 줄이 늘지 않는다.
-    llm이 None이면 주장 뽑기는 건너뛴다. 돌려주는 값: {"observations", "events", "claims", "rejected"} 새로 들어간 수."""
+    llm이 None이면 주장 뽑기는 건너뛴다. reread면 읽은 성명도 다시 읽어 그 성명의 주장을 갈아 끼운다.
+    돌려주는 값: {"observations", "events", "claims", "rejected"} 새로 들어간 수."""
     n = dict.fromkeys(("observations", "events", "claims", "rejected"), 0)
+    start = _months_back(since, HISTORY)
 
-    # 1. 물가 발표일: 월간 값의 '알려진 날'(3월 물가 → 4월 10일)
-    releases = parse_release_days(fetch(CPI_RELEASES).decode("utf-8", "replace"))
-    if not releases or releases[0] > since:
-        raise ValueError(f"물가 발표일이 {since}부터 있지 않다(ALFRED 발표일 목록 모양이 바뀌었을 수 있다)")
+    # 1. 발표일: 월간 값의 '알려진 날'(3월 물가 → 4월 10일)
+    releases: dict[int, list[date]] = {}
+    for rid in sorted({v[4] for v in SERIES.values() if v[4]}):
+        releases[rid] = parse_release_days(fetch(RELEASES.format(rid=rid)).decode("utf-8", "replace"))
+        if not releases[rid] or releases[rid][0] > since:
+            raise ValueError(f"발표일(rid {rid})이 {since}부터 있지 않다(ALFRED 발표일 목록 모양이 바뀌었을 수 있다)")
 
-    def released(period: date) -> date | None:
+    def released(rid: int, period: date) -> date | None:
         """그달 값이 나온 날: 뒤에 오는 첫 발표 달의 마지막 발표일(같은 달에 가중치 개정 같은 다른 발표가 앞서 있기도 하다)"""
-        later = [d for d in releases if (d.year, d.month) > (period.year, period.month)]
+        later = [d for d in releases[rid] if (d.year, d.month) > (period.year, period.month)]
         return max((d for d in later if (d.year, d.month) == (later[0].year, later[0].month)), default=None)
 
-    # 2. 지표 값. 월간은 전년 대비를 내려고 13달 앞에서부터 받는다
-    for sid, (fred, name, unit, source, monthly) in SERIES.items():
+    # 2. 지표 값
+    for sid, (fred, name, unit, source, rid, _yoy) in SERIES.items():
         conn.execute(
             "INSERT INTO series (id, name, unit, source, url) VALUES (%s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
             (sid, name, unit, source, f"https://fred.stlouisfed.org/series/{fred}"),
         )
-        start = _months_back(since, 13) if monthly else since
         for period, value in parse_csv(fetch(FRED_CSV.format(id=fred, since=start))):
-            known = (released(period) or period + timedelta(days=45)) if monthly else period
-            if monthly and period < since:
-                known = min(known, since)  # 범위 앞의 값은 전년 대비 계산용: 처음부터 알려진 것으로 둔다
+            known = (released(rid, period) or period + timedelta(days=45)) if rid else period
             n["observations"] += conn.execute(
                 "INSERT INTO observation (series_id, period, value, known) VALUES (%s, %s, %s, %s) "
                 "ON CONFLICT (series_id, period) DO UPDATE SET value = EXCLUDED.value, known = EXCLUDED.known "
@@ -225,6 +236,8 @@ def sync(conn, fetch, llm, today: date, since: date = START) -> dict:
         return n
 
     # 5. 아직 안 읽은 성명에서 주장 뽑기. 그날까지 알려진 최근 반년의 손으로 넣은 사건만 이을 수 있다
+    if reread:
+        conn.execute("UPDATE event SET read_at = NULL WHERE kind = 'fomc' AND happened >= %s", (since,))
     todo = conn.execute("SELECT id, url, happened FROM event WHERE kind = 'fomc' AND read_at IS NULL ORDER BY happened")
     for ev in todo.fetchall():
         text = pages.get(ev["url"]) or html_to_text(fetch(ev["url"]).decode("utf-8", "replace"))
@@ -235,9 +248,10 @@ def sync(conn, fetch, llm, today: date, since: date = START) -> dict:
         allowed = {r["key"]: f"{r['title']} ({r['happened']})" for r in near}
         kept, bad = extract_claims(text, ev["happened"], allowed, llm)
         n["rejected"] += len(bad)
+        conn.execute("DELETE FROM claim WHERE url = %s AND verified", (ev["url"],))  # 다시 읽을 때: 이 성명의 옛 주장을 갈아 끼운다
         for c in kept:
             n["claims"] += _add_claim(
-                conn, _end(conn, c["from"], ev["id"]), _end(conn, c["to"], ev["id"]), c["kind"], ev["happened"],
+                conn, _end(conn, c["from"], ev["id"]), _end(conn, c["to"], ev["id"]), c["strength"], ev["happened"],
                 c["quote"], True, "연준", ev["url"], getattr(llm, "model", None),
             )  # fmt: skip
         conn.execute("UPDATE event SET read_at = %s WHERE id = %s", (today, ev["id"]))
@@ -258,18 +272,18 @@ def add_event(conn, title: str, happened: date, url: str, source: str, known: da
 
 
 def add_claim(
-    conn, from_: str, to: str, url: str, source: str, stated: date, kind: str = "cause", quote: str | None = None
+    conn, from_: str, to: str, url: str, source: str, stated: date, strength: int = 2, quote: str | None = None
 ) -> bool:
     """손으로 넣는 주장: 출처가 "from → to"라고 말했다. 양 끝은 지표 id(brent 등)나 사건 이름. 원문 대조는 하지 않는다(verified=False).
-    이미 같은 출처의 같은 주장이 있으면 False."""
-    if kind not in ("cause", "mention"):
-        raise ValueError("kind는 cause 또는 mention")
+    strength: 3 직접 원인 · 2 여러 원인 중 하나 · 1 언급만. 이미 같은 출처의 같은 주장이 있으면 False."""
+    if strength not in (1, 2, 3):
+        raise ValueError("strength는 1 · 2 · 3 중 하나")
     if not source.strip() or not url.startswith(("http://", "https://")):
         raise ValueError("출처 이름과 http(s) 링크가 있어야 한다")
     a, b = _end(conn, from_), _end(conn, to)
     if a == b:
         raise ValueError("양 끝이 같은 점이다")
-    return bool(_add_claim(conn, a, b, kind, stated, quote or None, False, source.strip(), url))
+    return bool(_add_claim(conn, a, b, strength, stated, quote or None, False, source.strip(), url))
 
 
 def read(conn, asof: date | None = None, since: date = START) -> dict:
@@ -282,7 +296,7 @@ def read(conn, asof: date | None = None, since: date = START) -> dict:
             "SELECT period, value, known FROM observation WHERE series_id = %s AND known <= %s ORDER BY period",
             (s["id"], asof),
         ).fetchall()
-        if s["id"] in MONTHLY:
+        if s["id"] in YOY:
             by = {r["period"]: r["value"] for r in rows}
             points = [
                 [r["known"], _pct(r["value"], by[_months_back(r["period"], 12)])]
@@ -300,7 +314,7 @@ def read(conn, asof: date | None = None, since: date = START) -> dict:
     claims = conn.execute(
         "SELECT c.id, coalesce('event:' || fe.key, 'series:' || c.from_series) AS \"from\", "
         "coalesce('event:' || te.key, 'series:' || c.to_series) AS \"to\", "
-        "c.kind, c.stated, c.quote, c.verified, c.source, c.url "
+        "c.kind, c.strength, c.stated, c.quote, c.verified, c.source, c.url "
         "FROM claim c LEFT JOIN event fe ON fe.id = c.from_event LEFT JOIN event te ON te.id = c.to_event "
         "WHERE c.stated <= %(a)s AND c.stated >= %(s)s AND coalesce(fe.known, c.stated) <= %(a)s "
         "AND coalesce(te.known, c.stated) <= %(a)s AND coalesce(fe.happened, c.stated) >= %(s)s "

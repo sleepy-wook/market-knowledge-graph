@@ -1,0 +1,107 @@
+"""마일스톤 5: 그날의 그래프(A1~A5). Postgres(ONTO_TEST_DSN)가 필요하다.
+자료는 2026년치 실제 응답을 녹화한 것(지표 · 연준 성명 7건 · KLAC 공시)과 가짜 AI 답."""
+
+import os
+from datetime import date, timedelta
+
+import pytest
+from conftest import make_llm
+from starlette.testclient import TestClient
+
+from onto import flow, graph
+from onto.ingest import add_company
+from onto.mcp_server import web_app
+
+SINCE, TODAY = date(2026, 1, 1), date(2026, 12, 3)
+NPR = "https://www.npr.org/2026/03/01/nx-s1-5731584/oil-prices-iran-us-israel-attacks-war"
+WAR, KLAC, TSM = "event:news-2026-03-01-1", "company:319201", "company:1046179"
+
+
+@pytest.fixture
+def world(db, fake_fetch):
+    """이란 공격(손으로) + 지표 · 성명(가짜 AI) + KLAC(10-K는 2026-08-06 제출)."""
+    war = flow.add_event(db, "미국 · 이스라엘의 이란 공격", date(2026, 3, 1), NPR, "NPR")
+    flow.sync(db, fake_fetch, make_llm("flow_claims"), TODAY, since=SINCE)
+    flow.add_claim(db, war, "brent", NPR, "NPR", date(2026, 3, 1))
+    stats = add_company(db, "KLAC", fake_fetch, make_llm("customers_good"), date(2026, 11, 1))
+    db.commit()
+    return stats
+
+
+def at(db, day: str) -> tuple[dict, dict]:
+    g = graph.read(db, date.fromisoformat(day), today=TODAY)
+    return {n["id"]: n for n in g["nodes"]}, {(x["from"], x["to"], x["kind"]): x for x in g["links"]}
+
+
+def test_a1_later_nodes_and_links_are_absent(db, world):
+    nodes, links = at(db, "2026-02-15")
+    assert WAR not in nodes and not links  # 공격 전: 사건도, 그 뒤에 말해진 선도 없다
+    assert nodes["fed"]["title"] == "연준: 동결 (3.50~3.75%)" and "series:brent" in nodes
+    for day in ("2026-03-20", "2026-07-01", "2026-12-03"):
+        nodes, links = at(db, day)
+        assert all(a in nodes and b in nodes for a, b, _ in links)
+        assert all(x["stated"] <= date.fromisoformat(day) and x["url"].startswith("https://") for x in links.values())
+    nodes, links = at(db, "2026-07-01")  # 10-K(08-06) 전에는 고객 · 영향 선이 없다
+    assert KLAC in nodes and TSM not in nodes and not [k for k in links if k[2] in ("customer", "exposure")]
+
+
+def test_a2_fed_link_lives_only_while_the_latest_statement_says_it(db, world):
+    energy = ("series:cpi_energy", "series:cpi", "fed")
+    _, june = at(db, "2026-06-20")
+    assert june[energy]["strength"] == 2 and june[energy]["quote"].startswith("Inflation remains elevated")
+    _, september = at(db, "2026-09-20")  # 9월 성명은 에너지를 말하지 않는다
+    assert energy not in september and ("series:cpi", "fed", "fed") in september
+    assert at(db, "2026-09-20")[0]["fed"]["title"] == "연준: 인상 (3.75~4.00%)"
+
+
+def test_a3_score_is_the_formula(db, world):
+    nodes, links = at(db, "2026-03-20")
+    war = nodes[WAR]
+    # 공격 → 브렌트유(손으로, 세기 2, 19일 지남) + 공격 → 연준(03-18 성명의 언급, 세기 1)
+    pull = round(2 * (1 - 19 / 365), 3)
+    assert links[(WAR, "series:brent", "article")]["pull"] == pull and links[(WAR, "fed", "fed")]["pull"] == 1
+    assert war["parts"]["links"] == round((pull + 1) / 9, 3)
+    assert war["parts"]["recent"] == round(1 - 2 / 180, 3)  # 마지막 새 사실: 03-18 성명
+    assert 0 < war["parts"]["move"] <= 1  # 브렌트유가 공격 뒤 움직인 폭
+    for n in nodes.values():
+        assert abs(n["score"] - sum(n["parts"].values()) / 3) < 0.001 and 0 <= n["score"] <= 1
+    assert nodes[KLAC]["parts"]["move"] == 0  # 회사는 가격을 다루지 않는다
+    assert graph.read(db, date(2026, 3, 20), today=TODAY) == graph.read(db, date(2026, 3, 20), today=TODAY)
+
+    # 움직임: 91일 변화가 늘 1인 지표가 하루에 1.5 움직이면 1.5 ÷ (평소 1 × 3) = 0.5
+    start = date(2025, 1, 1)
+    steady = [[start + timedelta(days=91 * i), float(i)] for i in range(8)]
+    asof = start + timedelta(days=91 * 7 + 5)
+    assert graph._scale(steady, asof) == 1
+    assert graph._move([*steady, [asof, 8.5]], asof - timedelta(days=1), asof, asof) == 0.5
+    assert (
+        graph._move(steady[:4], start, start + timedelta(days=200), start + timedelta(days=200)) == 0
+    )  # 잰 것이 모자람
+
+
+def test_a4_company_links_need_a_known_target_and_a_real_quote(db, world):
+    assert world["inserted"]["exposures"] == 3 and world["rejected"] == 2  # tariffs(목록 밖) · 지어낸 인용
+    nodes, links = at(db, "2026-12-03")
+    rates = links[("series:policy", KLAC, "exposure")]
+    assert rates["strength"] == 2 and "rising interest rates" in rates["quote"]
+    assert rates["url"].endswith("klac-20260630.htm") and rates["stated"] == date(2026, 8, 6)
+    assert ("series:brent", KLAC, "exposure") not in links and ("series:dollar", KLAC, "exposure") in links
+    customer = links[(TSM, KLAC, "customer")]
+    assert customer["fiscal_year"] == 2026 and nodes[TSM]["type"] == "customer"
+
+
+def test_a5_public_api(db, world):
+    web = TestClient(web_app(os.environ["ONTO_TEST_DSN"]))
+    data = web.get("/api/graph").json()
+    ids = {n["id"] for n in data["nodes"]}
+    assert data["links"] and all(x["from"] in ids and x["to"] in ids for x in data["links"])
+
+    def keys(v):
+        if isinstance(v, dict):
+            return set(v) | {k for x in v.values() for k in keys(x)}
+        return {k for x in v for k in keys(x)} if isinstance(v, list) else set()
+
+    assert not keys(data) & {"qty", "shares", "entry", "stop", "target", "reason", "weight", "account", "price"}
+    february = web.get("/api/graph?asof=2026-02-15").json()
+    assert february["asof"] == "2026-02-15" and len(february["nodes"]) < len(data["nodes"])
+    assert web.get("/api/graph?asof=nonsense").status_code == 400
