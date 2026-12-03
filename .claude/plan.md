@@ -21,6 +21,7 @@ SQL · 표 개념은 쉬운 예시로 설명하고, 파이썬은 Claude가 쓴 �
 2. 서버 `~/wook-ontology/.env`에 직접 세 줄 추가: `GITHUB_CLIENT_ID=…` · `GITHUB_CLIENT_SECRET=…` · `ONTO_MCP_BASE_URL=https://옛 주소`
 3. Claude에게 "넣었어"
 Claude: onto-mcp 서비스 설치 · 켜기 → 터널에 옛 주소(→127.0.0.1:8101) + DNS → 밖에서 로그인 없이 401인지 확인
+  (12-03 낮 미리 준비: 터널 설정 후보 `~/.cloudflared/config.yml.onto-candidate`가 `ingress validate` 통과, 아직 적용 안 함. 새벽 백업을 임시 DB에 되살려 줄 수 일치 확인)
 사용자: claude.ai 설정 → 커넥터 → 사용자 지정 커넥터 `https://옛 주소/mcp` → GitHub 로그인 → 폰에서 1 · 3 · 5번 질문(M6)
 
 ## 안 하는 것
