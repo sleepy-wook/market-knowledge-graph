@@ -1,0 +1,263 @@
+# wook-ontology
+
+A knowledge graph of US companies, macro indicators, Fed statements and world events for my own AI assistant. Two nodes are linked only when a source document says they are linked, and every link keeps the sentence that says so.
+
+Live: **[stock.wookie.me](https://stock.wookie.me)** (interface in Korean)
+
+![The graph on 2026-12-04: indicators and the Fed on top, companies on the left, world events on the right](docs/img/graph.png)
+
+## Why I built it
+
+I ask Claude about stocks I hold. It could read a filing when I pointed at one, but it had no memory of how things connect: which indicators a company says it depends on, what the Fed blamed for inflation in June, which war moved oil in March. Web search gives it headlines, and a model asked to connect headlines will produce connections whether or not anyone stated them.
+
+So the graph follows one rule. **The model never decides that A affects B. It finds a sentence where a source says so, and code checks that the sentence exists.** If KLA's 10-K says rising interest rates affect its business, there is a line from the policy rate to KLA with that sentence on it. If nobody wrote it down, there is no line.
+
+## How it works
+
+![Sources, extraction, checks in code, Postgres, and the two ways to read it](docs/img/pipeline.svg)
+
+Numbers (prices, yields, CPI) go from the source straight into the database. A model is involved only where text has to be read, and there it works under three limits:
+
+| Limit | What it stops | Where |
+|---|---|---|
+| The model gets a fixed list of ids (indicators, the Fed decision, recent events) and may link only those | Invented nodes such as "tightening cycle" | prompts in `flow.py`, `news.py`, `extract.py` |
+| Each link must come with one sentence copied from the source. Code looks for it in the source text. Whitespace and curly quotes are normalized; any other difference is a rejection | Invented or paraphrased evidence | `extract.verify_quote` |
+| Unique keys on what makes a fact the same fact | Duplicates when a job runs twice | `sql/schema.sql` |
+
+Rejections are counted and reported by each job, not stored. In the test for the 10-K reader, a fake model returns five indicator links: one names a target outside the list (`tariffs`), one carries a made-up quote, and three are real. Three rows are inserted and two are rejected.
+
+## What it downloads
+
+Everything is public data. No scraping of news sites, and no article text is stored.
+
+| Source | What is fetched | When | Needs |
+|---|---|---|---|
+| [SEC EDGAR](https://www.sec.gov/search-filings/edgar-application-programming-interfaces) | Ticker list, a company's filing index, Form 4 XML (insider trades), 8-K item codes, the latest 10-K | When you add a company | A User-Agent with contact details, which SEC requires. At most 8 requests a second |
+| [FRED](https://fred.stlouisfed.org) | Daily or monthly CSV for 8 series: Brent crude, CPI, energy CPI, policy rate, 2-year and 10-year yields, dollar index, unemployment | Daily | No key |
+| [ALFRED](https://alfred.stlouisfed.org) | The dates on which CPI and jobs figures were released | Daily | No key |
+| [Federal Reserve](https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm) | FOMC calendar and the text of each statement | Daily | Nothing |
+| [Wikipedia Current events](https://en.wikipedia.org/wiki/Portal:Current_events) | One page of wikitext per day | Daily, one request every 6 seconds | A descriptive User-Agent |
+| Anthropic API | Claude Haiku reads statements, 10-K excerpts and event lists | Only for text that has not been read yet | An API key |
+
+Two sources were dropped because they refuse automated requests (BLS returns 403, GDELT returns 429 on the first call). I did not work around either.
+
+From Wikipedia, the model may pick at most 3 lines a week, only from four categories (war and sanctions, economic decisions by governments and central banks, energy supply, trade and tariffs), and only lines that link to a news article. The stored row is a one-line title, the line as it read that day, the article URL and the Wikipedia page it came from.
+
+## Table design
+
+```mermaid
+erDiagram
+    company ||--o{ company_former_name : "was called"
+    company ||--o{ filing_company : "files"
+    filing  ||--o{ filing_company : "filed by"
+    filing  ||--o{ insider_trade : "Form 4 lines"
+    company ||--o{ relation : "has customer"
+    filing  ||--o{ relation : "quoted from"
+    company ||--o{ exposure : "says it depends on"
+    series  ||--o{ exposure : "the indicator"
+    filing  ||--o{ exposure : "quoted from"
+    series  ||--o{ observation : "values"
+    series  ||--o{ event : "sits on"
+    event   ||--o{ claim : "from or to"
+    series  ||--o{ claim : "from or to"
+    company ||--o{ trade_plan : "private"
+    trade_plan ||--o{ trade_plan_event : "log"
+
+    company {
+        bigint cik PK
+        text ticker UK
+        text name
+    }
+    filing {
+        text accession PK
+        text form
+        date filed
+        text items
+    }
+    insider_trade {
+        text accession PK
+        bigint seq PK
+        text owner_name
+        text code
+        numeric shares
+        date traded
+    }
+    relation {
+        bigint cik FK
+        text object_name
+        bigint object_cik FK
+        int fiscal_year
+        text share
+        text quote
+        text accession FK
+        text extracted_by
+    }
+    exposure {
+        bigint cik PK
+        text series_id PK
+        text accession PK
+        smallint strength
+        text quote
+    }
+    series {
+        text id PK
+        text name
+        text unit
+        text source
+    }
+    observation {
+        text series_id PK
+        date period PK
+        numeric value
+        date known
+    }
+    event {
+        bigint id PK
+        text key UK
+        text kind
+        date happened
+        date known
+        text title
+        text url
+        text quote
+        date read_at
+    }
+    claim {
+        bigint id PK
+        bigint from_event FK
+        text from_series FK
+        bigint to_event FK
+        text to_series FK
+        smallint strength
+        date stated
+        text quote
+        boolean verified
+        text url
+    }
+    trade_plan {
+        bigint id PK
+        bigint cik FK
+        numeric entry
+        numeric stop
+        numeric target
+        text status
+    }
+    trade_plan_event {
+        bigint id PK
+        bigint plan_id FK
+        date happened
+        text kind
+        jsonb changes
+        numeric qty
+        text ref
+    }
+```
+
+The full definition is one file, [`sql/schema.sql`](sql/schema.sql). It is applied on every start and is safe to run again. The choices behind it:
+
+**Companies are keyed by CIK, not ticker.** Tickers change and get reused; SEC's number does not. `ticker` is nullable because some companies exist only as the other end of a relation. TSMC appears as KLA's customer without my having asked for TSMC's filings.
+
+**`observation` has two dates.** `period` is the day or month the value describes, `known` is the day the world learned it. March CPI has `period = 2026-03-01` and `known = 2026-04-10`. Any query for "the world as of April 5" filters on `known` and correctly sees February's figure. FRED's release calendar only goes back one year, so the release dates come from ALFRED's full list.
+
+**`claim` is the edge table, and its ends are constrained.** A claim runs from an event or a series to an event or a series. A check constraint requires exactly one "from" column and exactly one "to" column to be set, so an edge to a free-text concept cannot be stored at all. `stated` is the day the source said it. `verified` records whether the quote was matched against the source, and a second check refuses `verified = true` without a quote. Claims entered by hand from news articles are stored with `verified = false`, normally without a quote, and shown as unverified.
+
+**`exposure` and `relation` hang off the filing that states them.** Both carry `quote` and `accession`, so each one can be traced to a document on sec.gov. The key includes the accession number, which means a new 10-K adds rows next to last year's, and the graph shows the latest filing as of the date you are looking at.
+
+**Running a job twice inserts nothing.** `relation` and `claim` use `UNIQUE NULLS NOT DISTINCT`, because a customer the 10-K does not name ("one customer accounted for 12%") has a null name and must still count as the same fact the second time. `event.read_at` and the `news_day` table record what has already been sent to the model, so a rerun costs no API calls.
+
+**The trade ledger has no money columns.** `trade_plan` holds my entry, stop and target prices and a reason. `trade_plan_event` is append-only: every change and every fill is a new row, nothing is edited. Quantity lives only in that log, and the public API converts it to a percentage weight. A test fails if `/api/graph` ever returns a key named `qty`, `shares`, `account` or `price`.
+
+## Reading the graph at a past date
+
+`graph.read(conn, asof)` returns nodes, links and scores using only rows known on that date. The site's date slider calls it week by week.
+
+- A link from a Fed statement is alive only while the most recent statement still says it. If June's statement ties inflation to energy prices and September's does not, the line is gone from September on.
+- 10-K links come from the latest 10-K filed by that date.
+- Event links fade over a year. An event with no link disappears after 30 days, an 8-K after 90.
+- Node size is a score: (link weight + how far the indicator moved against its usual 91-day move + days since the last new fact) / 3. It is arithmetic over stored rows. The model only picks a strength of 1, 2 or 3 for each link, with the quote as its evidence.
+
+## MCP tools
+
+| Tool | Does |
+|---|---|
+| `find_company` | Looks a company up by ticker, name or former name |
+| `recent_filings` | Filings since a date, with links to sec.gov |
+| `insider_trades` | Form 4 transactions, one row per line of the form |
+| `company_relations` | Major customers named in the 10-K, with quotes |
+| `flow_asof` | Indicator values, events and claims as known on a given date |
+| `add_event`, `add_claim` | Adds a hand-entered event or a link a source states |
+| `set_plan`, `record_trade`, `my_plans` | The private trade-plan ledger |
+
+The server uses GitHub OAuth and then checks the login against one allowed account. OAuth alone would let any GitHub user in.
+
+## Run it yourself
+
+It runs on anything with Python and Postgres: a laptop, a mini PC at home, a small rented server. You need Python 3.12+, [uv](https://docs.astral.sh/uv/), Postgres 15+ and an Anthropic API key.
+
+```sh
+git clone https://github.com/sleepy-wook/wook-ontology.git
+cd wook-ontology
+uv sync
+
+# Postgres with the two databases the example config expects
+docker run -d --name onto-pg -p 5432:5432 \
+  -e POSTGRES_USER=onto -e POSTGRES_PASSWORD=onto -e POSTGRES_DB=onto postgres:17
+docker exec onto-pg createdb -U onto onto_test
+
+cp .env.example .env
+```
+
+Fill in `.env`:
+
+- `SEC_USER_AGENT`: your app name and an email address, for example `my-graph you@example.com`
+- `ANTHROPIC_API_KEY`
+- `ONTO_DSN` and `ONTO_TEST_DSN`: the defaults match the Docker command above
+
+Load data. Tables are created on first run.
+
+```sh
+uv run onto flow-sync --since 2026-01-01   # indicators, release dates, Fed statements
+uv run onto add KLAC                       # a company: filings, insider trades, 10-K customers and exposures
+uv run onto news-sync                      # world events from 2026-01-01; slow on the first run
+uv run onto-mcp --web-only                 # the site at http://127.0.0.1:8101
+```
+
+`flow-sync --no-llm` loads the indicators without an API key. Add companies after the first `flow-sync`, since a 10-K exposure is stored only if its indicator exists.
+
+To keep it current, run the two sync jobs once a day:
+
+```cron
+40 6 * * * cd ~/wook-ontology && ~/.local/bin/uv run onto flow-sync >> flow-sync.log 2>&1
+50 6 * * * cd ~/wook-ontology && ~/.local/bin/uv run onto news-sync >> news-sync.log 2>&1
+```
+
+### Connecting Claude
+
+The server listens on `127.0.0.1:8101` only. To use it from the Claude app, put an HTTPS tunnel or reverse proxy in front of it, then:
+
+1. Create a GitHub OAuth app whose callback URL is `<your public URL>/auth/callback`.
+2. Set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `ONTO_MCP_BASE_URL` (the public URL) and `ONTO_ALLOWED_GITHUB_LOGIN` (your GitHub username) in `.env`.
+3. Run `uv run onto-mcp`. It refuses to start if any of the four is missing.
+4. Add `<your public URL>/mcp` as a custom connector in Claude.
+
+[`deploy/`](deploy) has the systemd unit and the nightly `pg_dump` script I use.
+
+`onto sync-kis` records fills from a Korea Investment & Securities account into the ledger. It is optional and only useful with that broker.
+
+## Tests
+
+```sh
+uv run pytest -q
+```
+
+The tests need Postgres and nothing else. Network responses are recorded files under `tests/fixtures` (real 2026 responses from SEC, FRED, the Fed and Wikipedia), and the model is a function that returns a fixed JSON file. A request for a URL that was not recorded fails the test, which catches fetches the code should not be making. Tests drop and recreate everything in `ONTO_TEST_DSN` on each run, and refuse to start unless that database name ends in `_test`.
+
+## Limits
+
+- Coverage is whatever you add. The live site has five companies.
+- "A source said A led to B" is not "A caused B". The graph records statements. The Fed can be wrong, and a 10-K risk section lists things that may never happen.
+- Event selection leans toward whatever dominates the Wikipedia page that week. In 2026 that has been the Iran war and oil.
+- Customer extraction reads only the passages of a 10-K around phrases like "accounted for" and "10% of total revenues". A customer named elsewhere is missed.
+- Site text, code comments and commit messages are in Korean. Prompts are in English.
+
+This is a personal research tool. It places no orders and gives no investment advice.

@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 560" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#8a94b8"/>
+    </marker>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#e58b7b"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="560" rx="14" fill="#0b1024"/>
+
+  <g font-size="13" fill="#8a94b8" font-weight="600" letter-spacing=".3">
+    <text x="40" y="44">Public sources</text>
+    <text x="352" y="44">Extract</text>
+    <text x="560" y="44">Verify</text>
+    <text x="790" y="44">Store</text>
+    <text x="1000" y="44">Read</text>
+  </g>
+
+  <!-- sources -->
+  <g font-size="14">
+    <g>
+      <rect x="40" y="64" width="250" height="78" rx="10" fill="#141b38" stroke="#6f9bd8"/>
+      <text x="56" y="90" fill="#eef0f8" font-weight="600">SEC EDGAR</text>
+      <text x="56" y="110" fill="#aab3d0" font-size="12.5">filings list, Form 4, 8-K items,</text>
+      <text x="56" y="127" fill="#aab3d0" font-size="12.5">latest 10-K text</text>
+    </g>
+    <g>
+      <rect x="40" y="156" width="250" height="78" rx="10" fill="#141b38" stroke="#efe6c4"/>
+      <text x="56" y="182" fill="#eef0f8" font-weight="600">FRED and ALFRED</text>
+      <text x="56" y="202" fill="#aab3d0" font-size="12.5">8 indicators as CSV, plus the day</text>
+      <text x="56" y="219" fill="#aab3d0" font-size="12.5">each monthly figure was released</text>
+    </g>
+    <g>
+      <rect x="40" y="248" width="250" height="78" rx="10" fill="#141b38" stroke="#d8ae5c"/>
+      <text x="56" y="274" fill="#eef0f8" font-weight="600">Federal Reserve</text>
+      <text x="56" y="294" fill="#aab3d0" font-size="12.5">FOMC calendar and the text of</text>
+      <text x="56" y="311" fill="#aab3d0" font-size="12.5">every policy statement</text>
+    </g>
+    <g>
+      <rect x="40" y="340" width="250" height="78" rx="10" fill="#141b38" stroke="#e58b7b"/>
+      <text x="56" y="366" fill="#eef0f8" font-weight="600">Wikipedia Current events</text>
+      <text x="56" y="386" fill="#aab3d0" font-size="12.5">one page per day, one line per</text>
+      <text x="56" y="403" fill="#aab3d0" font-size="12.5">event, each with an article link</text>
+    </g>
+    <g>
+      <rect x="40" y="432" width="250" height="78" rx="10" fill="#141b38" stroke="#5d688f" stroke-dasharray="5 4"/>
+      <text x="56" y="458" fill="#eef0f8" font-weight="600">Broker API (optional)</text>
+      <text x="56" y="478" fill="#aab3d0" font-size="12.5">your own fills, read-only,</text>
+      <text x="56" y="495" fill="#aab3d0" font-size="12.5">for the private plan ledger</text>
+    </g>
+  </g>
+
+  <!-- extract -->
+  <rect x="352" y="156" width="160" height="262" rx="10" fill="#141b38" stroke="#5d688f"/>
+  <text x="368" y="184" fill="#eef0f8" font-size="14" font-weight="600">Claude Haiku</text>
+  <g font-size="12.5" fill="#aab3d0">
+    <text x="368" y="210">reads the text and</text>
+    <text x="368" y="227">proposes links:</text>
+    <text x="368" y="258">from, to, strength,</text>
+    <text x="368" y="275">and one sentence</text>
+    <text x="368" y="292">copied from the text</text>
+    <text x="368" y="330" fill="#8a94b8">It may only link</text>
+    <text x="368" y="347" fill="#8a94b8">ids it was given.</text>
+    <text x="368" y="364" fill="#8a94b8">It cannot add a</text>
+    <text x="368" y="381" fill="#8a94b8">node.</text>
+  </g>
+
+  <!-- verify -->
+  <rect x="560" y="156" width="180" height="262" rx="10" fill="#1a2145" stroke="#7fd1a8" stroke-width="1.6"/>
+  <text x="576" y="184" fill="#eef0f8" font-size="14" font-weight="600">Checks in code</text>
+  <g font-size="12.5" fill="#cfd6ee">
+    <text x="576" y="214">1. The sentence is in</text>
+    <text x="576" y="231">   the source, word</text>
+    <text x="576" y="248">   for word.</text>
+    <text x="576" y="278">2. Both ends are on</text>
+    <text x="576" y="295">   the fixed list.</text>
+    <text x="576" y="325">3. The same fact is</text>
+    <text x="576" y="342">   not already stored.</text>
+  </g>
+  <text x="576" y="388" fill="#7fd1a8" font-size="12.5">pass: one row, with quote,</text>
+  <text x="576" y="405" fill="#7fd1a8" font-size="12.5">URL and date</text>
+
+  <!-- rejected -->
+  <rect x="560" y="456" width="180" height="54" rx="10" fill="#141b38" stroke="#e58b7b" stroke-dasharray="5 4"/>
+  <text x="576" y="479" fill="#e58b7b" font-size="13" font-weight="600">Rejected</text>
+  <text x="576" y="497" fill="#aab3d0" font-size="12.5">counted, never stored</text>
+  <path d="M650 418 V454" stroke="#e58b7b" stroke-width="1.4" fill="none" marker-end="url(#r)"/>
+
+  <!-- store -->
+  <rect x="790" y="110" width="170" height="354" rx="10" fill="#141b38" stroke="#6f9bd8" stroke-width="1.6"/>
+  <text x="806" y="138" fill="#eef0f8" font-size="14" font-weight="600">Postgres, 14 tables</text>
+  <g font-size="12.5" fill="#aab3d0">
+    <text x="806" y="168" fill="#6f9bd8">companies</text>
+    <text x="806" y="186">company, filing,</text>
+    <text x="806" y="203">insider_trade,</text>
+    <text x="806" y="220">relation, exposure</text>
+    <text x="806" y="250" fill="#efe6c4">macro</text>
+    <text x="806" y="268">series, observation,</text>
+    <text x="806" y="285">event, claim</text>
+    <text x="806" y="315" fill="#c9a3e0">private ledger</text>
+    <text x="806" y="333">trade_plan,</text>
+    <text x="806" y="350">trade_plan_event</text>
+    <text x="806" y="392" fill="#8a94b8">Every row carries the</text>
+    <text x="806" y="409" fill="#8a94b8">day it became known,</text>
+    <text x="806" y="426" fill="#8a94b8">so any past date can</text>
+    <text x="806" y="443" fill="#8a94b8">be rebuilt.</text>
+  </g>
+
+  <!-- read -->
+  <rect x="1000" y="156" width="162" height="118" rx="10" fill="#141b38" stroke="#d8ae5c"/>
+  <text x="1016" y="184" fill="#eef0f8" font-size="14" font-weight="600">MCP server</text>
+  <g font-size="12.5" fill="#aab3d0">
+    <text x="1016" y="208">10 tools for Claude,</text>
+    <text x="1016" y="225">behind GitHub OAuth,</text>
+    <text x="1016" y="242">one allowed account</text>
+  </g>
+  <rect x="1000" y="300" width="162" height="118" rx="10" fill="#141b38" stroke="#e58b7b"/>
+  <text x="1016" y="328" fill="#eef0f8" font-size="14" font-weight="600">Public site</text>
+  <g font-size="12.5" fill="#aab3d0">
+    <text x="1016" y="352">3D graph with a date</text>
+    <text x="1016" y="369">slider. No amounts,</text>
+    <text x="1016" y="386">no account data</text>
+  </g>
+
+  <!-- arrows -->
+  <g stroke="#8a94b8" stroke-width="1.4" fill="none" marker-end="url(#a)">
+    <path d="M290 103 C325 103 320 215 350 215"/>
+    <path d="M290 287 H350"/>
+    <path d="M290 379 C325 379 320 345 350 345"/>
+    <path d="M512 287 H558"/>
+    <path d="M740 287 H788"/>
+    <path d="M290 195 C420 120 660 100 788 150"/>
+    <path d="M290 471 C420 540 760 545 840 466"/>
+    <path d="M960 215 H998"/>
+    <path d="M960 359 H998"/>
+  </g>
+  <text x="470" y="100" fill="#8a94b8" font-size="12">numbers go straight in, no model involved</text>
+</svg>
