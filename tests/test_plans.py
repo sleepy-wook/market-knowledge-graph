@@ -138,3 +138,5 @@ def test_p5_public_page_has_no_amounts(server):
     assert set(p["events"][1]) == {"happened", "kind", "changes", "price", "note", "weight"}  # 수량(qty) 대신 비중
     assert p["events"][1]["weight"] == 100 and "40" not in web.get("/api/plans").text
     assert web.post("/api/plans").status_code == 405  # 공개 주소로는 읽기만
+    tools_only = TestClient(build_server(os.environ["ONTO_TEST_DSN"], web=False).http_app())
+    assert tools_only.get("/api/plans").status_code == 404  # 다른 서버에 끼울 때는 화면 길이 없다

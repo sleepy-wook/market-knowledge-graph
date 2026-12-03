@@ -48,8 +48,9 @@ def _since(s: str | None, days: int) -> date:
     return date.fromisoformat(s) if s else date.today() - timedelta(days=days)
 
 
-def build_server(dsn: str, fetch=None, **kwargs) -> FastMCP:
-    """fetch(url) -> bytes: 그래프에 없는 회사에 계획을 정할 때 SEC 티커 목록을 받는 데 쓴다(없으면 그 경우 거절)."""
+def build_server(dsn: str, fetch=None, web: bool = True, **kwargs) -> FastMCP:
+    """fetch(url) -> bytes: 그래프에 없는 회사에 계획을 정할 때 SEC 티커 목록을 받는 데 쓴다(없으면 그 경우 거절).
+    web=False: 도구만(공개 화면 길 없음). 다른 서버에 끼워 쓸 때 그 서버 주소로 화면이 따라 나가지 않게."""
     mcp = FastMCP("wook-ontology", instructions=INSTRUCTIONS, **kwargs)
 
     def lookup(conn, company: str):
@@ -157,6 +158,9 @@ def build_server(dsn: str, fetch=None, **kwargs) -> FastMCP:
                 return _plain({"plans": plans.list_plans(conn, status, private=True)})
         except ValueError as e:
             return {"plans": [], "error": str(e)}
+
+    if not web:
+        return mcp
 
     # 공개 화면(로그인 없음): 읽기만. 수량은 비중(%)으로만 나간다(list_plans의 private=False)
     @mcp.custom_route("/", methods=["GET"])
