@@ -344,7 +344,13 @@ def _one_day(conn, when: date, rows: list, llm, judge, names: dict | None, n: di
         ).fetchall()
         return rows[0]["day"], [r["headline"] for r in rows]
 
-    for s in alive(conn, when - timedelta(days=1)):
+    was_alive = alive(conn, when - timedelta(days=1))
+    # 잦아들어 사라진 이야기는 닫아 둔다. 안 닫으면 같은 낱말이 다시 튄 날(다음 달 CPI) 건수 때문에 되살아나 새 이야기와 겹친다
+    conn.execute(
+        "UPDATE story SET closed = %s WHERE closed IS NULL AND opened < %s AND NOT (id = ANY(%s))",
+        (when, when, [s["id"] for s in was_alive]),
+    )
+    for s in was_alive:
         lead, here = s["lead"], len(at.get(s["lead"], ()))
         recent = _past(conn, before[:RESPIKE_DAYS], [lead])[lead]
         if here >= MIN_N and here >= KEEP * (s["base"] + 1) and here >= RESPIKE * recent:

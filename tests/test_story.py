@@ -176,6 +176,16 @@ def test_6_7_a_story_exists_only_between_its_first_day_and_thirty_quiet_days(db)
     assert node(day(7) + timedelta(days=29)) is not None and node(day(7) + timedelta(days=30)) is None
 
 
+def test_6_a_faded_story_stays_gone_when_its_word_spikes_again(db):
+    """다음 달 CPI: 30일 넘게 조용하던 낱말이 다시 튀면 새 이야기다. 옛 이야기가 되살아나 둘이 함께 살지 않는다."""
+    feed = Feed({6: titles("Cpi", 15), 46: titles("Cpi", 20), 47: titles("Cpi", 6), 48: titles("Cpi", 40)})
+    assert story.sync(db, feed, fake_llm(), day(49), since=D0)["stories"] == 2
+    old, new = stories(db)
+    assert (old["opened"], new["opened"]) == (day(6), day(46)) and old["closed"] is not None and new["closed"] is None
+    assert [s["id"] for s in story.read(db, day(48))] == [new["id"]] and [s["id"] for s in story.read(db, day(20))] == [old["id"]]
+    assert db.execute("SELECT count(*) AS n FROM story_line WHERE story_id = %s", (new["id"],)).fetchone()["n"] == 2  # 48일의 다시 튐
+
+
 def test_8_a_word_that_is_a_listed_company_tags_the_story(db):
     names = story.company_names({
         "0": {"cik_str": 1769628, "ticker": "CRWV", "title": "CoreWeave, Inc."},
