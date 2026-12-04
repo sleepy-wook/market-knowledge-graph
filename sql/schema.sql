@@ -177,3 +177,40 @@ CREATE TABLE IF NOT EXISTS news_day (
 	day			date PRIMARY KEY,
 	read_at		date NOT NULL
 );
+
+-- 마일스톤 8-가: 일반 뉴스 제목(GDELT 기사 목록)에서 스스로 찾는 이야기 노드.
+-- 낱말 건수: 그날 경제 매체 제목에 그 낱말(한 낱말 또는 두 낱말 묶음)이 몇 건 나왔나. 5건 이상만 적는다. 예: coreweave · 10-14 · 22
+CREATE TABLE IF NOT EXISTS term_day (
+	term	text NOT NULL,
+	day		date NOT NULL,
+	n		int NOT NULL,
+	PRIMARY KEY (term, day)
+);
+CREATE INDEX IF NOT EXISTS term_day_day ON term_day (day);
+-- 이야기: 튄 낱말 묶음 하나. lead 대표 낱말(건수를 따라가는 낱말), base 생기기 전 9일의 최대 건수(고정: 살려 둘지를 이 값과 비교한다)
+-- 크기 · 사라짐은 적지 않는다(term_day로 그날그날 계산). ciks · tickers: 묶인 낱말 중 SEC 상장사 이름인 것(없으면 빈 줄)
+CREATE TABLE IF NOT EXISTS story (
+	id		bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	lead	text NOT NULL,
+	terms	text[] NOT NULL,
+	opened	date NOT NULL,
+	base	int NOT NULL,
+	ciks	bigint[] NOT NULL DEFAULT '{}',
+	tickers	text[] NOT NULL DEFAULT '{}',
+	closed	date,					-- 같은 낱말로 다른 일이 시작된 날(그날부터 이 이야기는 빠진다)
+	UNIQUE (lead, opened)
+);
+-- 이야기에 붙는 날짜별 한 줄. 고치거나 지우지 않는다. title 우리말 한 줄, headline 원제목, source 매체, n 그날 대표 낱말 건수
+-- p: 이어 붙일 때 AI가 "같은 이야기"라고 답한 확률(첫 줄은 비어 있다)
+CREATE TABLE IF NOT EXISTS story_line (
+	story_id	bigint NOT NULL REFERENCES story(id),
+	day			date NOT NULL,
+	title		text NOT NULL,
+	headline	text NOT NULL,
+	source		text NOT NULL,
+	url			text NOT NULL,
+	n			int NOT NULL,
+	p			numeric,
+	extracted_by text,
+	PRIMARY KEY (story_id, day)
+);

@@ -1,0 +1,384 @@
+"""이야기 노드: 일반 뉴스 제목에서 평소보다 튄 낱말을 스스로 찾아 노드로 만들고, 지표처럼 계속 따라간다.
+
+  받기    GDELT 기사 목록(GAL) 하루치에서 영어 · 경제 매체(OUTLETS) 제목만. 본문은 받지도 저장하지도 않는다(제목 한 줄 + 링크)
+  세기    제목의 한 낱말 · 두 낱말 묶음마다 그날 몇 건인지. 5건 이상만 term_day에 적는다
+  찾기    10건 이상 · 직전 9일 최대의 2.5배 · 매체 3곳 이상 · 한 매체가 절반 이하인 낱말. 낱말 · 회사 목록은 없다(회사 이름도 낱말이다)
+  묶기    같은 제목을 30% 이상 공유하는 낱말은 한 묶음. 제목이 조금 겹치는 두 묶음은 AI에게 같은 이야기인지 묻는다
+  이야기  묶음이 살아 있는 이야기와 낱말을 공유하지 않으면 새 이야기(하루 MAX_NEW개, 제목 많은 순). 생기기 전의 평소(base)를 고정해 둔다
+  이어 가기  살아 있는 이야기의 대표 낱말이 다시 튀면 AI에게 연속인지 묻고, 예면 한 줄을 붙인다. 아니오면 옛 이야기를 닫고 새 이야기를 연다
+  사라짐  대표 낱말이 고정된 평소의 KEEP배 아래로 FADE_DAYS일 이어지면 그래프에서 빠진다(DB에는 남는다)
+
+AI가 하는 일은 둘: 두 제목 묶음이 같은 이야기인지 예/아니오, 제목들을 우리말 한 줄로 옮기기. 무엇을 올릴지 · 크기는 건수가 정한다.
+read(day) -> [(매체, 제목, 주소)], llm(prompt) -> str (테스트는 가짜를 넘긴다).
+"""
+
+import gzip
+import json
+import re
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta
+
+import requests
+
+from onto.extract import _json
+
+START = date(2026, 9, 1)
+SOURCE, SOURCE_URL = "GDELT", "https://www.gdeltproject.org/"
+GAL = "https://data.gdeltproject.org/gdeltv3/gal/{stamp}.gal.json.gz"
+USER_AGENT = "onto-story-sync/0.1 (reads the article list once a day)"
+
+STORE_MIN = 5  # 이 건수부터 term_day에 적는다. 적히지 않은 날은 STORE_MIN - 1건으로 본다
+MIN_N = 10  # 후보가 되는 최소 건수
+SPIKE, ATTACH = 2.5, 2.0  # 직전 BASE_DAYS일 최대 대비: 이야기를 여는 배수, 묶음에 붙는 배수
+BASE_DAYS, MIN_BASE_DAYS = 9, 5  # 평소를 재는 날 수, 이만큼 쌓이기 전에는 세기만 한다
+MIN_OUTLETS, MAX_SHARE = 3, 0.5  # 매체 수, 한 매체가 차지해도 되는 몫(틀 문구를 거른다)
+OVERLAP = 0.3  # 두 낱말이 이만큼 같은 제목에 나오면 한 묶음
+MAX_NEW, MAX_ASK = 5, 6  # 하루에 새로 여는 이야기 수, 묶음끼리 같은지 AI에게 묻는 횟수
+RESPIKE, RESPIKE_DAYS = 1.5, 3  # 살아 있는 이야기가 다시 튄 날: 직전 3일 최대의 1.5배
+KEEP, FADE_DAYS = 1.5, 30  # 고정된 평소의 이 배수 아래로 이만큼(날) 이어지면 사라진다
+LOWER = 0.2  # 제목에서 소문자로 이만큼 쓰이는 낱말은 회사 이름으로 보지 않는다(apple · target 같은 보통 낱말)
+
+
+def _set(words: str) -> frozenset:
+    return frozenset(words.split())
+
+
+OUTLETS = _set(
+    "cnbc.com reuters.com bloomberg.com wsj.com ft.com marketwatch.com barrons.com investors.com seekingalpha.com "
+    "fool.com finance.yahoo.com benzinga.com 247wallst.com businessinsider.com fortune.com forbes.com axios.com "
+    "nytimes.com apnews.com theinformation.com siliconangle.com techcrunch.com theregister.com investing.com "
+    "thestreet.com morningstar.com economist.com nikkei.com asia.nikkei.com qz.com cnn.com bbc.com bbc.co.uk "
+    "theguardian.com washingtonpost.com investinglive.com zerohedge.com datacenterdynamics.com"
+)
+STOP = _set(
+    "the a an and or of to in on for with at by from as is are was be it its this that these those his her their our "
+    "your my i you he she we they will would could should can may has have had not no but if than then so up out over "
+    "after before into about more most new says say said what why how when who which just now here there one two "
+    "three s t vs amid"
+)
+# 날짜 낱말은 주제가 아니다("Stock Market Today, Nov. 19")
+CALENDAR = _set(
+    "jan feb mar apr may jun jul aug sep sept oct nov dec january february march april june july august september "
+    "october november december monday tuesday wednesday thursday friday saturday sunday today"
+)
+_WORD = re.compile(r"[A-Za-z][A-Za-z'&-]+")
+_SUFFIX = _set("inc corp corporation co company ltd plc holdings holding group the sa nv ag se lp llc trust class com")
+
+SAME_PROMPT = """Two groups of news headlines from {day}.
+Do both groups report the same news story (the same event, or its direct continuation)?
+Sharing a company or a topic is not enough: the event must be the same.
+
+Group A:
+{a}
+
+Group B:
+{b}
+
+Reply with JSON only, no other text:
+{{"same": true | false, "p": number}}
+p is your probability, from 0 to 1, that they are the same story.
+"""
+
+LINE_PROMPT = """Below are news headlines from {day} about one news story.
+Write one plain Korean line of at most 40 characters saying what happened.
+Use only what the headlines say. No opinion, no cause the headlines do not state.
+
+{titles}
+
+Reply with JSON only, no other text:
+{{"title": str}}
+"""
+
+
+class Gal:
+    """진짜 네트워크용 read. Gal()(day) -> 그날의 [(매체, 제목, 주소)].
+    GDELT 기사 목록은 분 단위 파일이고 없는 분이 대부분이라(404) 하루 1,440개 주소를 모두 두드린다 → workers개를 나란히."""
+
+    def __init__(self, workers: int = 6):
+        self.workers = workers
+        self.session = requests.Session()
+        self.session.headers["User-Agent"] = USER_AGENT
+
+    def _file(self, stamp: str) -> list[tuple[str, str, str]]:
+        for attempt in range(3):
+            try:
+                r = self.session.get(GAL.format(stamp=stamp), timeout=60)
+            except requests.RequestException:
+                continue
+            if r.status_code == 404:
+                return []
+            if r.status_code == 200:
+                return parse_gal(r.content)
+        raise RuntimeError(f"GDELT 기사 목록을 받지 못함: {stamp}")  # 반쯤 받은 날을 적지 않게 멈춘다
+
+    def __call__(self, day: date) -> list[tuple[str, str, str]]:
+        t = datetime(day.year, day.month, day.day)
+        stamps = [(t + timedelta(minutes=i)).strftime("%Y%m%d%H%M%S") for i in range(1440)]
+        with ThreadPoolExecutor(self.workers) as pool:
+            return [row for rows in pool.map(self._file, stamps) for row in rows]
+
+
+def parse_gal(body: bytes) -> list[tuple[str, str, str]]:
+    """기사 목록 파일(gzip, 한 줄에 JSON 하나) → 영어 · 경제 매체의 (매체, 제목, 주소)."""
+    rows = []
+    for line in gzip.decompress(body).decode("utf-8", "replace").splitlines():
+        try:
+            a = json.loads(line)
+        except ValueError:
+            continue
+        domain = (a.get("domain") or "").removeprefix("www.")
+        title = " ".join((a.get("title") or "").split())
+        if (a.get("lang") or "").lower() in ("en", "english") and domain in OUTLETS and title and a.get("url"):
+            rows.append((domain, title, a["url"]))
+    return rows
+
+
+def company_names(listing: dict) -> dict[str, tuple[int, str]]:
+    """SEC company_tickers.json → {이름(소문자, 회사 꼬리말 뗌, 한두 낱말): (cik, 티커)}. 같은 이름은 앞(큰 회사)이 이긴다.
+    예: "CoreWeave, Inc." → coreweave, "NVIDIA CORP" → nvidia. 세 낱말 이상인 이름은 맞추지 않는다."""
+    names: dict[str, tuple[int, str]] = {}
+    for c in listing.values():
+        words = [w for w in re.findall(r"[a-z0-9&']+", c["title"].lower()) if w not in _SUFFIX]
+        name = " ".join(words)
+        if 1 <= len(words) <= 2 and len(name) >= 4 and name not in STOP:
+            names.setdefault(name, (int(c["cik_str"]), c["ticker"]))
+    return names
+
+
+def count(rows: list[tuple[str, str, str]]) -> dict:
+    """그날 제목들 → {"titles": [(매체, 제목, 주소)](같은 제목은 한 번), "at": {낱말: 제목 번호들},
+    "outlets": {낱말: {매체: 건수}}, "lower": {낱말: 소문자로 쓰인 건수}}."""
+    titles, at, outlets, lower, seen = [], defaultdict(set), defaultdict(Counter), Counter(), set()
+    for domain, title, url in rows:
+        head = title.split(" | ")[0]  # "제목 | 매체 이름"
+        if head.lower() in seen:
+            continue
+        seen.add(head.lower())
+        raw = [w[:-2] if w.lower().endswith("'s") else w for w in _WORD.findall(head.replace("’", "'"))]
+        words = [w.lower() for w in raw]
+        found = {}  # 낱말 → 소문자로 쓰였는가
+        for i, w in enumerate(words):
+            if w in STOP:
+                continue
+            if len(w) > 2:
+                found[w] = found.get(w, False) or raw[i].islower()
+            if i + 1 < len(words) and words[i + 1] not in STOP:
+                pair = f"{w} {words[i + 1]}"
+                found[pair] = found.get(pair, False) or (raw[i].islower() and raw[i + 1].islower())
+        for term, low in found.items():
+            at[term].add(len(titles))
+            outlets[term][domain] += 1
+            lower[term] += low
+        titles.append((domain, head, url))
+    return {"titles": titles, "at": at, "outlets": outlets, "lower": lower}
+
+
+def _past(conn, days: list[date], terms: list[str]) -> dict[str, int]:
+    """그 날들에 적힌 낱말별 최대 건수. 적히지 않았으면 STORE_MIN - 1(그보다 적었다는 것만 안다)."""
+    found = {
+        r["term"]: r["n"]
+        for r in conn.execute(
+            "SELECT term, max(n) AS n FROM term_day WHERE day = ANY(%s) AND term = ANY(%s) GROUP BY term", (days, terms)
+        )
+    }
+    return {t: found.get(t, STORE_MIN - 1) for t in terms}
+
+
+def clusters(day: dict, base: dict[str, int]) -> list[dict]:
+    """튄 낱말을 같은 제목에 함께 나온 것끼리 묶는다. 제목 많은 묶음부터.
+    [{"terms": [낱말](건수 많은 순), "lead": 대표 낱말(SPIKE를 넘긴 것 중 건수 최대), "titles": {제목 번호}}]"""
+    at, ratio = day["at"], {}
+    for term, where in at.items():
+        n = len(where)
+        if n < MIN_N or set(term.split()) & CALENDAR:
+            continue
+        by = day["outlets"][term]
+        if len(by) >= MIN_OUTLETS and max(by.values()) / n <= MAX_SHARE and n / (base[term] + 1) >= ATTACH:
+            ratio[term] = n / (base[term] + 1)
+    group = {t: t for t in ratio}
+
+    def root(t: str) -> str:
+        while group[t] != t:
+            group[t] = group[group[t]]
+            t = group[t]
+        return t
+
+    terms = sorted(ratio)
+    for i, a in enumerate(terms):
+        for b in terms[i + 1 :]:
+            if len(at[a] & at[b]) / min(len(at[a]), len(at[b])) >= OVERLAP:
+                group[root(a)] = root(b)
+    found = defaultdict(list)
+    for t in terms:
+        found[root(t)].append(t)
+    out = []
+    for members in found.values():
+        hot = [t for t in members if ratio[t] >= SPIKE]
+        if hot:
+            members.sort(key=lambda t: (-len(at[t]), t))
+            out.append({"terms": members, "lead": max(hot, key=lambda t: (len(at[t]), t)),
+                        "titles": set().union(*(at[t] for t in members))})  # fmt: skip
+    return sorted(out, key=lambda c: (-len(c["titles"]), c["lead"]))
+
+
+def _headlines(day: dict, terms: list[str], titles: set[int], k: int = 5) -> list[tuple[str, str, str]]:
+    """묶음의 대표 제목 k개: 묶음의 낱말이 많이 든 제목부터, 되도록 매체가 겹치지 않게."""
+    order = sorted(titles, key=lambda i: (-sum(i in day["at"][t] for t in terms), i))
+    first, rest, used = [], [], set()
+    for i in order:
+        domain = day["titles"][i][0]
+        (rest if domain in used else first).append(i)
+        used.add(domain)
+    return [day["titles"][i] for i in (first + rest)[:k]]
+
+
+def _same(llm, when: date, a: list[str], b: list[str]) -> tuple[bool, float]:
+    answer = _json(
+        llm(SAME_PROMPT.format(day=when, a="\n".join("- " + t for t in a), b="\n".join("- " + t for t in b)))
+    )
+    p = answer.get("p")
+    return answer.get("same") is True, min(1.0, max(0.0, float(p))) if isinstance(p, (int, float)) else 0.0
+
+
+def _line(llm, when: date, heads: list[tuple[str, str, str]]) -> str | None:
+    answer = _json(llm(LINE_PROMPT.format(day=when, titles="\n".join("- " + t for _, t, _ in heads))))
+    return " ".join(str(answer.get("title") or "").split())[:60] or None
+
+
+def alive(conn, asof: date) -> list[dict]:
+    """asof에 살아 있는 이야기: 대표 낱말이 고정된 평소의 KEEP배 이상이던 마지막 날(hot)에서 FADE_DAYS일이 안 지난 것.
+    story의 칸 + hot. 생긴 날은 언제나 그런 날이다. 닫힌 이야기(같은 낱말의 다른 일이 시작됨)는 닫힌 날부터 빠진다."""
+    return conn.execute(
+        "SELECT s.*, greatest(s.opened, coalesce(max(t.day), s.opened)) AS hot FROM story s "
+        "LEFT JOIN term_day t ON t.term = s.lead AND t.day > s.opened AND t.day <= %s AND t.n >= %s * (s.base + 1) "
+        "WHERE s.opened <= %s AND (s.closed IS NULL OR s.closed > %s) GROUP BY s.id HAVING greatest(s.opened, coalesce(max(t.day), s.opened)) > %s ORDER BY s.id",
+        (asof, KEEP, asof, asof, asof - timedelta(days=FADE_DAYS)),
+    ).fetchall()
+
+
+def _one_day(conn, when: date, rows: list, llm, names: dict | None, n: dict) -> None:
+    """하루치: 낱말 건수를 적고, 살아 있는 이야기를 잇고, 새 이야기를 연다."""
+    day, by = count(rows), getattr(llm, "model", None)
+    at = day["at"]
+    before = [
+        r["day"]
+        for r in conn.execute(
+            "SELECT DISTINCT day FROM term_day WHERE day < %s ORDER BY day DESC LIMIT %s", (when, BASE_DAYS)
+        )
+    ]
+    conn.cursor().executemany(
+        "INSERT INTO term_day (term, day, n) VALUES (%s, %s, %s)",
+        [(t, when, len(w)) for t, w in at.items() if len(w) >= STORE_MIN],
+    )
+    if len(before) < MIN_BASE_DAYS:
+        return
+    base = _past(conn, before, [t for t, w in at.items() if len(w) >= MIN_N])
+
+    def heads(terms: list[str], where: set[int]) -> list[str]:
+        return [t for _, t, _ in _headlines(day, terms, where, 3)]
+
+    def add_line(story_id: int, lead: str, terms: list[str], where: set[int], p: float | None) -> int:
+        top = _headlines(day, terms, where)
+        title = _line(llm, when, top)
+        if not title:
+            return 0
+        domain, head, url = top[0]
+        conn.execute(
+            "INSERT INTO story_line (story_id, day, title, headline, source, url, n, p, extracted_by) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (story_id, when, title, head, domain, url, len(at[lead]), p, by),
+        )
+        return 1
+
+    def open_story(lead: str, terms: list[str], where: set[int], normal: int) -> int:
+        who = [names[t] for t in terms if t in names and day["lower"][t] / len(at[t]) < LOWER]
+        row = conn.execute(
+            "INSERT INTO story (lead, terms, opened, base, ciks, tickers) VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+            (lead, terms, when, normal, [cik for cik, _ in who], [t for _, t in who]),
+        ).fetchone()
+        if add_line(row["id"], lead, terms, where, None):
+            return 1
+        conn.execute("DELETE FROM story WHERE id = %s", (row["id"],))  # 한 줄을 받지 못한 이야기는 만들지 않는다
+        return 0
+
+    # 이어 가기: 살아 있는 이야기의 대표 낱말이 다시 튄 날에만 AI에게 묻는다
+    held: set[str] = set()  # 살아 있는 이야기가 쥐고 있는 낱말(이 낱말로는 새 이야기를 열지 않는다)
+    for s in alive(conn, when - timedelta(days=1)):
+        lead, here = s["lead"], len(at.get(s["lead"], ()))
+        recent = _past(conn, before[:RESPIKE_DAYS], [lead])[lead]
+        if here >= MIN_N and here >= KEEP * (s["base"] + 1) and here >= RESPIKE * recent:
+            last = conn.execute(
+                "SELECT headline FROM story_line WHERE story_id = %s ORDER BY day DESC LIMIT 3", (s["id"],)
+            ).fetchall()
+            terms = [t for t in s["terms"] if t in at]
+            same, p = _same(llm, when, [r["headline"] for r in last], heads(terms, at[lead]))
+            n["asked"] += 1
+            if same:
+                n["lines"] += add_line(s["id"], lead, terms, at[lead], p)
+            else:  # 같은 낱말의 다른 일: 옛 이야기를 닫고 그 낱말로 새 이야기를 연다(평소는 옛 이야기의 것 그대로)
+                conn.execute("UPDATE story SET closed = %s WHERE id = %s", (when, s["id"]))
+                n["stories"] += open_story(lead, terms, at[lead], s["base"])
+        held |= set(s["terms"])
+
+    # 같은 날 제목이 조금 겹치는 두 묶음은 같은 이야기일 수 있다(encryption 과 quantum). 대표 낱말이 닮은 묶음도 묻는다(midterm 과 midterms)
+    found = [c for c in clusters(day, base) if not held & set(c["terms"])][: MAX_NEW * 2]
+    asked, i = 0, 0
+    while i < len(found):
+        j = i + 1
+        while j < len(found):
+            a, b = found[i], found[j]
+            near = a["titles"] & b["titles"] or a["lead"].startswith(b["lead"]) or b["lead"].startswith(a["lead"])
+            if near and asked < MAX_ASK:
+                asked += 1
+                if _same(llm, when, heads(a["terms"], a["titles"]), heads(b["terms"], b["titles"]))[0]:
+                    a["terms"] = sorted(set(a["terms"]) | set(b["terms"]), key=lambda t: (-len(at[t]), t))
+                    a["titles"] |= b["titles"]
+                    a["lead"] = max(a["lead"], b["lead"], key=lambda t: (len(at[t]), t))
+                    del found[j]
+                    continue
+            j += 1
+        i += 1
+    n["asked"] += asked
+
+    for c in sorted(found, key=lambda c: (-len(c["titles"]), c["lead"]))[:MAX_NEW]:
+        n["stories"] += open_story(c["lead"], c["terms"], c["titles"], base[c["lead"]])
+
+
+def sync(conn, read, llm, today: date, since: date = START, names: dict | None = None) -> dict:
+    """since부터 어제까지, 아직 세지 않은 날의 제목을 받아 낱말을 세고 이야기를 만들거나 잇는다. 두 번 돌려도 늘지 않는다.
+    names: company_names()의 결과(없으면 회사를 붙이지 않는다).
+    돌려주는 값: {"days", "stories", "lines", "asked"} 새로 센 날 · 새 이야기 · 이어 붙인 줄 · 같은지 물은 횟수."""
+    n = dict.fromkeys(("days", "stories", "lines", "asked"), 0)
+    done = {r["day"] for r in conn.execute("SELECT DISTINCT day FROM term_day")}
+    when = since
+    while when < today:
+        if when not in done and (rows := read(when)):
+            _one_day(conn, when, rows, llm, names or {}, n)
+            conn.commit()
+            n["days"] += 1
+        when += timedelta(days=1)
+    return n
+
+
+def read(conn, asof: date) -> list[dict]:
+    """asof에 살아 있는 이야기들(그래프의 점이 된다). 모든 값은 그날까지 적힌 것만으로 계산한다.
+    [{"id", "lead", "terms", "opened", "hot", "base", "n"(마지막으로 센 날의 건수), "size"(n ÷ (base + 1)),
+      "tickers"(묶인 낱말 중 상장사), "spark": [[날, 건수]], "lines": [{"day", "title", "headline", "source", "url", "n", "p"}]}]"""
+    last = conn.execute("SELECT max(day) AS d FROM term_day WHERE day <= %s", (asof,)).fetchone()["d"]
+    out = []
+    for s in alive(conn, asof):
+        spark = conn.execute(
+            "SELECT day, n FROM term_day WHERE term = %s AND day >= %s AND day <= %s ORDER BY day",
+            (s["lead"], s["opened"] - timedelta(days=BASE_DAYS * 2), asof),
+        ).fetchall()
+        now = next((r["n"] for r in spark if r["day"] == last), 0)
+        lines = conn.execute(
+            "SELECT day, title, headline, source, url, n, p FROM story_line WHERE story_id = %s AND day <= %s ORDER BY day",
+            (s["id"], asof),
+        ).fetchall()
+        out.append({"id": s["id"], "lead": s["lead"], "terms": s["terms"], "opened": s["opened"], "hot": s["hot"],
+                    "base": s["base"], "n": now, "size": round(now / (s["base"] + 1), 2), "tickers": s["tickers"],
+                    "spark": [[r["day"], r["n"]] for r in spark],
+                    "lines": [{**r, "p": None if r["p"] is None else float(r["p"])} for r in lines]})  # fmt: skip
+    return out

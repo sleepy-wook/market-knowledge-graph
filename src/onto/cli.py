@@ -1,4 +1,4 @@
-"""명령줄: onto add KLAC [--since 2026-09-01] · onto flow-sync(지표 · 연준 성명 · 주장) · onto news-sync(바깥 사건) · onto sync-kis(선택 부품: KIS 자동 기록)."""
+"""명령줄: onto add KLAC [--since 2026-09-01] · onto flow-sync(지표 · 연준 성명 · 주장) · onto news-sync(바깥 사건) · onto story-sync(이야기 노드) · onto sync-kis(선택 부품: KIS 자동 기록)."""
 
 import argparse
 import os
@@ -49,6 +49,11 @@ def main(argv: list[str] | None = None) -> None:
     f.add_argument("--reread", action="store_true", help="읽은 성명도 다시 읽어 주장을 갈아 끼운다(AI 비용이 든다)")
     w = sub.add_parser("news-sync", help="바깥 사건: 위키백과 '오늘의 사건' 목록에서 고른 줄을 사건으로 넣는다")
     w.add_argument("--since", type=date.fromisoformat, help="이 날부터(기본 2026-01-01)")
+    t = sub.add_parser(
+        "story-sync", help="이야기 노드: 기사 제목(GDELT)에서 평소보다 튄 낱말을 찾아 이야기를 만들거나 잇는다"
+    )
+    t.add_argument("--since", type=date.fromisoformat, help="이 날부터(기본 2026-09-01)")
+    t.add_argument("--workers", type=int, default=6, help="나란히 받는 수(기본 6. 하루치가 분 단위 파일 1,440개다)")
     args = ap.parse_args(argv)
 
     load_env()
@@ -93,9 +98,31 @@ def main(argv: list[str] | None = None) -> None:
         with connect(os.environ["ONTO_DSN"]) as conn:
             apply_schema(conn)
             stats = news.sync(
-                conn, SecClient(news.USER_AGENT, per_second=1 / 6), claude_llm(), date.today(), since=args.since or news.START
+                conn,
+                SecClient(news.USER_AGENT, per_second=1 / 6),
+                claude_llm(),
+                date.today(),
+                since=args.since or news.START,
             )
         print(f"{date.today()} news-sync: {stats}")
+        return
+    if args.cmd == "story-sync":
+        import json
+
+        from onto import story
+        from onto.sec import TICKERS_URL
+
+        if missing := [k for k in ("ONTO_DSN", "ANTHROPIC_API_KEY") if not os.environ.get(k)]:
+            raise SystemExit(f"{', '.join(missing)}가 없다(.env). 값은 출력하지 않는다")
+        # 회사 꼬리표는 SEC 회사 목록이 있을 때만 붙인다(SEC_USER_AGENT가 없으면 이야기만 만든다)
+        ua = os.environ.get("SEC_USER_AGENT")
+        names = story.company_names(json.loads(SecClient(ua)(TICKERS_URL))) if ua else None
+        with connect(os.environ["ONTO_DSN"]) as conn:
+            apply_schema(conn)
+            stats = story.sync(
+                conn, story.Gal(args.workers), claude_llm(), date.today(), since=args.since or story.START, names=names
+            )
+        print(f"{date.today()} story-sync: {stats}")
         return
     for k in ("SEC_USER_AGENT", "ANTHROPIC_API_KEY", "ONTO_DSN"):
         if not os.environ.get(k):

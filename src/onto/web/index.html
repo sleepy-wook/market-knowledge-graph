@@ -24,6 +24,7 @@ html, body { background: var(--deep); }
 .tag small { font: 400 12px var(--sans); color: var(--dim); margin-left: 5px; font-variant-numeric: tabular-nums; }
 .tag.company { font-size: 17px; color: #cfe0ff; } .tag.fed { color: #ffd77a; }
 .tag.event, .tag.customer, .tag.filing { font: 400 12.5px/1.2 var(--sans); color: #ffb8a3; } .tag.customer, .tag.filing { color: #b9c8e8; }
+.tag.story { font: 400 12.5px/1.2 var(--sans); color: #8fe6c8; }
 .tag.plan { box-shadow: inset 0 -2px 0 var(--gold); }
 .tag.on { color: var(--deep); background: var(--gold); border-radius: 4px; text-shadow: none; } .tag.on small { color: var(--deep); }
 .tag.off { opacity: 0; pointer-events: none; }
@@ -103,7 +104,7 @@ html.picked #story { visibility: hidden; }
 <script type="importmap">{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 <script type="module">
 const NS = "http://www.w3.org/2000/svg", DAY = 864e5;
-const TYPE = { indicator: "#f4e9c9", fed: "#ffd77a", event: "#ff9b80", company: "#a9c8ff", customer: "#9fb0cf", filing: "#c9a3e0" };
+const TYPE = { indicator: "#f4e9c9", fed: "#ffd77a", event: "#ff9b80", company: "#a9c8ff", customer: "#9fb0cf", filing: "#c9a3e0", story: "#7fe3c4" };
 const HUES = ["#ff6b4a", "#ffa53c", "#ffd84a", "#6aa9ff", "#58d8ea", "#4fd9a6", "#b693ff", "#ff86c4"];  // 지표마다 한 색: 흐르는 점이 어느 지표에서 왔는지 보이게
 // 선의 세기: 문서가 얼마나 직접 말했나(AI가 고르고, 근거 문장이 원문에 있어야 받는다)
 const STRENGTH = { 3: "직접 원인이라고 말함", 2: "여러 원인 중 하나라고 말함", 1: "언급만 함" };
@@ -111,7 +112,7 @@ const EXPOSED = { 3: "실적이 실제로 바뀌었다고 씀", 2: "영향받는
 const PART = { links: "연결", move: "움직임", recent: "최근성" };
 const WHY = {
   links: () => "그날 살아 있는 선의 무게를 더해 9로 나눔",
-  move: (n) => ({ indicator: "최근 91일 변화 ÷ (평소 변화 × 3)", fed: "기준금리의 최근 91일 변화", event: "이어진 지표가 사건 뒤 91일 안에 움직인 폭" })[n.type] || "가격을 다루지 않아 0",
+  move: (n) => ({ indicator: "최근 91일 변화 ÷ (평소 변화 × 3)", fed: "기준금리의 최근 91일 변화", event: "이어진 지표가 사건 뒤 91일 안에 움직인 폭", story: "그날 기사 건수 ÷ 평소 건수, 5배면 1" })[n.type] || "가격을 다루지 않아 0",
   recent: () => "마지막 새 사실에서 180일에 걸쳐 0으로",
 };
 
@@ -165,10 +166,10 @@ function jump(id, text) {
   b.addEventListener("click", () => select(id));
   return b;
 }
-function spark(points) {
+function spark(points, say = "최근 1년 값") {
   const svg = document.createElementNS(NS, "svg");
   svg.setAttribute("class", "spark"); svg.setAttribute("viewBox", "0 0 300 64"); svg.setAttribute("preserveAspectRatio", "none");
-  svg.setAttribute("role", "img"); svg.setAttribute("aria-label", "최근 1년 값");
+  svg.setAttribute("role", "img"); svg.setAttribute("aria-label", say);
   const t = points.map((p) => Date.parse(p[0])), v = points.map((p) => p[1]);
   const t0 = t[0], t1 = t[t.length - 1], lo = Math.min(...v), hi = Math.max(...v);
   const d = points.map((p, i) => `${i ? "L" : "M"}${(((t[i] - t0) / (t1 - t0 || 1)) * 300).toFixed(1)} ${(60 - ((v[i] - lo) / (hi - lo || 1)) * 56).toFixed(1)}`).join("");
@@ -209,6 +210,21 @@ function show(id) {
     if (n.quote) body.push(el("blockquote", "", n.quote));
     const p = el("p", "sub"); p.append(source(n.url, n.source + " 원문 보기")); body.push(p);
     if (n.via) { const v = el("p", "sub"); v.append("위키백과 '오늘의 사건' 목록에서 고른 줄입니다. 제목은 AI가 우리말로 옮겼습니다. ", source(n.via, "그날 목록 보기")); body.push(v); }
+  } else if (n.type === "story") {
+    body.push(el("p", "sub", `기사 제목에서 튄 이야기, ${n.date}부터`));
+    const big = el("p", "big", `평소의 ${n.size.toFixed(1)}배`);
+    big.append(el("small", "", `그날 제목 ${n.n ? n.n + "건" : "5건 미만"}, 생기기 전 평소 ${n.base}건`));
+    body.push(big);
+    if (n.spark.length > 1) body.push(spark(n.spark, "날마다 센 제목 건수"));
+    if (n.tickers.length) body.push(el("p", "sub", "제목에 이름이 나온 상장사: " + n.tickers.join(", ")));
+    body.push(section(`날짜별 줄 ${n.lines.length}개`, [...n.lines].reverse().map((x) => {
+      const li = el("li");
+      li.append(el("span", "meta", `${x.day}, 그날 제목 ${x.n}건`), el("span", "", x.title), el("span", "meta", x.headline), source(x.url, x.source + " 기사 보기"));
+      return li;
+    }), ""));
+    const p = el("p", "sub");
+    p.append("경제 매체 기사 제목을 세어 평소보다 튄 낱말을 묶은 것입니다. 한 줄은 AI가 제목을 우리말로 옮겼고, 크기는 건수로만 정합니다. 제목 자료: ", source(n.url, "GDELT 프로젝트"));
+    body.push(p);
   } else if (n.type === "filing") {
     body.push(el("p", "sub", `회사 공시 속보(8-K), ${n.date}`));
     const p = el("p", "sub"); p.append(source(n.url, "SEC 원문 보기")); body.push(p);
@@ -248,13 +264,16 @@ function select(id) {
 const of = (data, ...kinds) => data.links.filter((l) => kinds.includes(l.kind));
 const best = (links) => links.filter((l) => l.quote).sort((a, b) => b.pull - a.pull || b.stated.localeCompare(a.stated))[0];
 function chaptersOf(data) {
-  const fed = state.byId.get("fed"), count = (n) => `출처 있는 선 ${n}줄`;
+  const fed = state.byId.get("fed"), count = (n) => `출처 있는 선 ${n}줄`, stories = data.nodes.filter((n) => n.type === "story");
   const all = [
     { kinds: null, cam: [0, 13, 50], aim: [0, 0, 0], eyebrow: "지표 · 연준 · 사건 · 회사", title: "출처가 말한 것만 이은 지도",
       text: ["선 하나하나는 공시나 성명, 기사에 실제로 적힌 문장입니다. 위는 세상에서 일어난 일, 허리는 지표와 연준, 아래는 회사입니다.", "내려 보거나 점을 눌러 보세요. 날짜 막대를 당기면 그날의 모습으로 바뀝니다."],
       count: `점 ${data.nodes.length}개, 출처 있는 선 ${data.links.length}개`, names: true },
     { kinds: ["article"], cam: [15, 17, 22], aim: [0, 6.5, 0], eyebrow: "위에서 허리로", title: "사건이 지표를 말할 때만 흘러내립니다",
       text: [`사건 ${data.nodes.filter((n) => n.type === "event").length}건 가운데 지표를 직접 말한 줄만 이었습니다.`] },
+    { kinds: [], ids: stories.map((n) => n.id), cam: [-13, 21, 19], aim: [0, 10.5, 0], eyebrow: "맨 위 한가운데", title: "기사 제목에서 평소보다 튄 이야기",
+      text: ["경제 매체 제목에 갑자기 많이 나온 낱말을 묶었습니다. 기사가 잦아들면 작아지다 사라집니다. 아직 지표나 회사와 잇지 않았습니다."],
+      count: `이야기 ${stories.length}개`, credit: true },
     { kinds: ["fed"], cam: [10, 9, 17], aim: [0, 0, 0], eyebrow: "허리 한가운데", title: fed ? fed.title : "연준",
       text: ["연준 성명이 이름을 부른 지표만 가운데로 이어집니다."] },
     { kinds: ["exposure"], cam: [-17, -3, 25], aim: [0, -5, 0], eyebrow: "허리에서 아래로", title: "회사가 스스로 적은 위험",
@@ -263,7 +282,7 @@ function chaptersOf(data) {
       text: ["공시에 적힌 큰 고객과 최근 90일의 속보 공시가 회사 곁에 있습니다."] },
   ];
   return all.map((c) => ({ ...c, links: c.kinds ? of(data, ...c.kinds) : data.links }))
-    .filter((c) => !c.kinds || c.links.length)
+    .filter((c) => !c.kinds || c.links.length || (c.ids && c.ids.length))
     .map((c) => ({ ...c, count: c.count || count(c.links.length) }));
 }
 function tell(data) {
@@ -278,6 +297,7 @@ function tell(data) {
       const src = el("p"); src.append(source(top.url, `${sayer(top)}, ${top.stated} 원문`));
       box.append(el("blockquote", "", cut(top.quote, 260)), pair, src);
     }
+    if (c.credit) { const p = el("p"); p.append("제목 자료: ", source("https://www.gdeltproject.org/", "GDELT 프로젝트")); box.append(p); }
     if (c.names) {
       const d = el("details"), names = el("div", "names");
       names.append(...[...data.nodes].sort((a, b) => b.score - a.score).map((n) => jump(n.id, n.label)));
@@ -365,6 +385,7 @@ async function draw() {
       const k = (sat[l.to] = (sat[l.to] || 0) + 1);
       pos[l.from] = at(l.kind === "customer" ? 6.2 : 11.2, ang[l.to] + (k - 2.5) * 0.3, BOT - (l.kind === "customer" ? 2.6 : 1.4));
     }
+    types("story").sort((a, b) => b.size - a.size).forEach((n, i) => { pos[n.id] = at(1.2 + Math.sqrt(i) * 1.7, i * 2.4, TOP + 2.4 + (rnd(i + 40) - 0.5) * 0.8); });  // 위 원반 한가운데, 큰 것이 안쪽
     nodes.forEach((n, i) => { if (!pos[n.id]) pos[n.id] = at(14, rnd(i + 20) * 6.283, (rnd(i + 30) - 0.5) * 6); });  // 자리가 안 정해진 점은 바깥에
 
     const P = { a: [], b: [], c: [], jit: [], col: [], meta: [] }, color = new THREE.Color(); own = [];
@@ -374,7 +395,8 @@ async function draw() {
     };
     let seed = 1;
     for (const n of nodes) {
-      const big = ({ fed: 1.5, indicator: 0.55, company: 0.8, event: 0.26 }[n.type] || 0.22) + n.score * (n.type === "indicator" || n.type === "company" ? 0.5 : 0.12);
+      const big = n.type === "story" ? 0.26 + Math.min(n.size, 5) * 0.09  // 이야기는 평소의 몇 배인지가 곧 크기
+        : ({ fed: 1.5, indicator: 0.55, company: 0.8, event: 0.26 }[n.type] || 0.22) + n.score * (n.type === "indicator" || n.type === "company" ? 0.5 : 0.12);
       const hex = hue[n.id] || TYPE[n.type], count = Math.round(big * big * 420 + 30);
       for (let i = 0; i < count; i++) push(pos[n.id], pos[n.id], pos[n.id], ball(seed++, big), hex, rnd(seed), 0.09 + rnd(seed + 5) * 0.1, 0, n.id);
     }
@@ -399,15 +421,16 @@ async function draw() {
 
     // 이름표: 3D 안에 그리지 않고 점의 화면 자리를 따라다니는 단추로 둔다(웹 글꼴 그대로 또렷하게, 눌러서 고를 수 있게)
     top = new Set(types("event").filter((e) => links.some((l) => l.from === e.id)).sort((a, b) => b.score - a.score).slice(0, 6).map((n) => n.id));
+    types("story").sort((a, b) => b.size - a.size).slice(0, 8).forEach((n) => top.add(n.id));
     const keep = new Set();
     for (const n of nodes) {
       keep.add(n.id);
       let t = tags.get(n.id);
       if (!t) { t = { e: el("button") }; t.e.type = "button"; t.e.addEventListener("click", () => select(n.id)); layer.append(t.e); tags.set(n.id, t); }
       t.type = n.type; t.e.className = `tag off ${n.type}${n.plan ? " plan" : ""}`;
-      t.e.replaceChildren(cut(n.label, n.type === "event" ? 22 : 16));
+      t.e.replaceChildren(cut(n.label, n.type === "event" || n.type === "story" ? 22 : 16));
       if (n.type === "indicator") t.e.append(el("small", "", fmt(n.value, n.unit)));
-      t.w = t.e.offsetWidth; t.rank = { fed: 5, company: 4, indicator: 3, event: 2 }[n.type] || 1;
+      t.w = t.e.offsetWidth; t.rank = { fed: 5, company: 4, indicator: 3, event: 2, story: 2 }[n.type] || 1;
     }
     for (const [id, t] of tags) if (!keep.has(id)) { t.e.remove(); tags.delete(id); }
   }
@@ -418,11 +441,11 @@ async function draw() {
     if (!data || !c) return;
     const on = new Set(), every = !picked && !c.kinds;
     data.links.forEach((l, k) => { if (picked ? l.from === picked || l.to === picked : !c.kinds || c.kinds.includes(l.kind)) { on.add(k); on.add(l.from); on.add(l.to); } });
-    if (picked) on.add(picked);
+    if (picked) on.add(picked); else if (c.ids) c.ids.forEach((id) => on.add(id));
     for (let k = 0; k < own.length; k++) goal[k] = own[k] === "dust" ? 0.45 : every || on.has(own[k]) ? 1 : 0;
     for (const [id, t] of tags) {
-      const minor = t.type === "event" || t.type === "customer" || t.type === "filing";
-      t.want = picked ? on.has(id) : minor ? !!c.kinds && on.has(id) && (t.type !== "event" || top.has(id)) : every || on.has(id);
+      const minor = t.type === "event" || t.type === "story" || t.type === "customer" || t.type === "filing";
+      t.want = picked ? on.has(id) : minor ? !!c.kinds && on.has(id) && ((t.type !== "event" && t.type !== "story") || top.has(id)) : every || on.has(id);
       t.e.classList.toggle("on", id === picked);
     }
   }

@@ -1,7 +1,8 @@
-"""바깥 사건: 위키백과 '오늘의 사건'(Portal:Current events) 날짜 목록에서 고른 줄을 사건으로 넣는다.
+"""바깥 사건: 위키백과 '오늘의 사건'(Portal:Current events) 날짜 목록의 줄을 사건으로 넣는다.
 
   받기    날짜마다 한 번(news_day에 적어 두 번 받지 않는다). 오늘 · 어제 페이지는 아직 채워지는 중이라 SETTLE일 지난 날까지만
-  고르기  AI는 네 갈래에서만 고르고, 고른 줄을 글자 그대로 인용해야 한다. 그 줄에 기사 주소가 없으면 버린다. 한 주(월~일) WEEK_CAP건까지
+  남기기  'Business and economy' 구획의 줄은 전부. 다른 구획의 줄은 그 줄이 지표를 직접 말해 선이 생길 때만.
+          무엇이 중요한지는 AI가 고르지 않는다. AI는 줄을 글자 그대로 인용해야 하고, 기사 주소가 없는 줄은 버린다
   선      그 줄이 지표를 직접 말할 때만 "사건 → 지표"(인용이 그 줄 안에 있어야 한다). 출처는 위키백과 날짜 페이지
   저장    우리말 한 줄 제목, 그 줄 원문(quote), 원 기사 주소(url), 날짜 페이지(via). 기사 본문은 받지도 저장하지도 않는다
 
@@ -17,19 +18,13 @@ from onto.flow import SERIES, _add_claim, _add_event
 
 START = date(2026, 1, 1)
 SETTLE = 2  # 이만큼(날) 지난 날까지만 받는다
-WEEK_CAP = 3
 API = "https://en.wikipedia.org/w/api.php?action=parse&page=Portal:Current_events/{page}&prop=wikitext&format=json"
 PAGE = "https://en.wikipedia.org/wiki/Portal:Current_events/{page}"
 # 위키백과는 이름표 없는 요청(requests 기본 이름표 포함)을 403으로 막고 "이름표를 달라"고 한다 → 하는 일을 적은 이름만(연락처 · 개인 정보 없음)
 # 초당 1회로 받으면 일주일치쯤에서 429로 끊긴다(2026-12 확인) → cli는 6초에 한 번 받는다. 끊겨도 읽은 날은 남아 이어 받는다
 USER_AGENT = "onto-news-sync/0.1 (reads Portal:Current_events once a day)"
 SOURCE = "위키백과 오늘의 사건"
-CATEGORIES = {
-    "conflict": "war, armed attacks between states, sanctions",
-    "policy": "economic decisions by central banks or governments (rates, budgets, shutdowns, debt)",
-    "energy": "energy supply (oil and gas production, shipping routes, outages, OPEC decisions)",
-    "trade": "trade and tariffs",
-}
+BUSINESS = "Business and economy"  # 편집자가 나눈 구획 이름. 이 구획의 줄은 전부 남긴다
 
 # 사건을 이을 수 있는 지표(flow.SERIES에 있는 것만)
 INDICATORS = {
@@ -50,15 +45,15 @@ _TEMPLATE = re.compile(r"\{\{[^{}|]*\|([^{}]*)\}\}")
 _WIKILINK = re.compile(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]")
 
 PROMPT = """Below are news items for {day} from Wikipedia's "Current events" portal. Each line is "[context] item".
-Pick the item that matters most for financial markets and the wider economy, if there is one. Most days deserve none.
-Pick at most one; pick two only if both are major and unrelated.
+Return these items and no others:
+- every item whose [context] begins with "{business}";
+- any other item ONLY if the item ITSELF says the event moved or affected one of the indicators below.
+Do not judge importance.
 
-Allowed categories (never use another one):
-{categories}
 Indicators an item may be linked to (use these ids only):
 {series}
 Reply with JSON only, no other text:
-{{"picks": [{{"quote": str, "category": id, "title": str, "links": [{{"to": id, "strength": 1 | 2 | 3, "quote": str}}]}}]}}
+{{"picks": [{{"quote": str, "title": str, "links": [{{"to": id, "strength": 1 | 2 | 3, "quote": str}}]}}]}}
 
 Rules:
 - quote: the item, or a contiguous part of it of at least 40 characters, copied EXACTLY. Never copy from the [context].
@@ -111,14 +106,14 @@ def parse_items(wikitext: str) -> list[dict]:
 
 
 def extract(items: list[dict], day: date, llm) -> tuple[list[dict], list[dict]]:
-    """(통과, 거절). 통과한 것: {"title", "category", "quote"(그 줄 전체), "url", "source", "links": [{"to", "strength", "quote"}]}.
-    거절 이유: bad_category(네 갈래 밖) · quote_not_found(목록에 없는 줄) · no_title · duplicate,
+    """(통과, 거절). 통과한 것: {"title", "quote"(그 줄 전체), "url", "source", "links": [{"to", "strength", "quote"}]}.
+    거절 이유: quote_not_found(목록에 없는 줄) · no_title · duplicate · no_link(경제 구획 밖인데 선이 없음),
     선은 unknown_series · bad_strength · quote_not_found."""
     if not items:
         return [], []
     answer = llm(PROMPT.format(
         day=day,
-        categories="\n".join(f"- {k}: {v}" for k, v in CATEGORIES.items()),
+        business=BUSINESS,
         series="\n".join(f"- {k}: {v}" for k, v in INDICATORS.items()),
         items="\n".join(f"[{i['context']}] {i['text']}" for i in items),
     ))  # fmt: skip
@@ -126,16 +121,13 @@ def extract(items: list[dict], day: date, llm) -> tuple[list[dict], list[dict]]:
     for p in _json(answer).get("picks", []):
         quote, title = p.get("quote") or "", (p.get("title") or "").strip()
         item = next((i for i in items if len(quote.strip()) >= 20 and verify_quote(quote, i["text"])), None)
-        if p.get("category") not in CATEGORIES:
-            rejected.append({**p, "reason": "bad_category"})
-        elif item is None:
+        if item is None:
             rejected.append({**p, "reason": "quote_not_found"})
         elif not title:
             rejected.append({**p, "reason": "no_title"})
         elif item["text"] in used:
             rejected.append({**p, "reason": "duplicate"})
         else:
-            used.add(item["text"])
             links = {}
             for x in p.get("links") or []:
                 why = (
@@ -147,13 +139,17 @@ def extract(items: list[dict], day: date, llm) -> tuple[list[dict], list[dict]]:
                     rejected.append({**x, "reason": why})
                 elif x["strength"] > links.get(x["to"], {"strength": 0})["strength"]:
                     links[x["to"]] = {"to": x["to"], "strength": x["strength"], "quote": x["quote"]}
-            kept.append({"title": title, "category": p["category"], "quote": item["text"], "url": item["url"],
-                         "source": item["source"], "links": list(links.values())})  # fmt: skip
+            if not links and not item["context"].startswith(BUSINESS):
+                rejected.append({**p, "reason": "no_link"})
+                continue
+            used.add(item["text"])
+            kept.append({"title": title, "quote": item["text"], "url": item["url"], "source": item["source"],
+                         "links": list(links.values())})  # fmt: skip
     return kept, rejected
 
 
 def sync(conn, fetch, llm, today: date, since: date = START) -> dict:
-    """since부터 SETTLE일 전까지, 아직 안 읽은 날의 목록을 받아 고른 사건과 선을 넣는다. 두 번 돌려도 늘지 않는다.
+    """since부터 SETTLE일 전까지, 아직 안 읽은 날의 목록을 받아 남긴 사건과 선을 넣는다. 두 번 돌려도 늘지 않는다.
     돌려주는 값: {"days", "events", "claims", "rejected"} 새로 읽은 날 수와 들어간 수."""
     n = dict.fromkeys(("days", "events", "claims", "rejected"), 0)
     done = {r["day"] for r in conn.execute("SELECT day FROM news_day")}
@@ -165,15 +161,7 @@ def sync(conn, fetch, llm, today: date, since: date = START) -> dict:
             if "parse" in body:  # 그날 페이지가 아직 없으면 다음에 다시 본다
                 kept, bad = extract(parse_items(body["parse"]["wikitext"]["*"]), day, llm)
                 n["rejected"] += len(bad)
-                monday = day - timedelta(days=day.weekday())
                 for i, e in enumerate(kept, 1):
-                    week = conn.execute(
-                        "SELECT count(*) AS n FROM event WHERE key LIKE 'wiki-%%' AND happened BETWEEN %s AND %s",
-                        (monday, monday + timedelta(days=6)),
-                    ).fetchone()["n"]
-                    if week >= WEEK_CAP:
-                        n["rejected"] += 1
-                        continue
                     key, via = f"wiki-{day}-{i}", PAGE.format(page=page)
                     n["events"] += _add_event(conn, key, "news", day, day, e["title"], e["source"], e["url"])
                     row = conn.execute(
