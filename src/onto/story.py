@@ -4,12 +4,17 @@
   세기    제목의 한 낱말 · 두 낱말 묶음마다 그날 몇 건인지. 5건 이상만 term_day에 적는다
   찾기    10건 이상 · 직전 9일 최대의 2.5배 · 매체 3곳 이상 · 한 매체가 절반 이하인 낱말. 낱말 · 회사 목록은 없다(회사 이름도 낱말이다)
   묶기    같은 제목을 30% 이상 공유하는 낱말은 한 묶음. 제목이 조금 겹치는 두 묶음은 AI에게 같은 이야기인지 묻는다
-  이야기  묶음이 살아 있는 이야기와 낱말을 공유하지 않으면 새 이야기(하루 MAX_NEW개, 제목 많은 순). 생기기 전의 평소(base)를 고정해 둔다
-  이어 가기  살아 있는 이야기의 대표 낱말이 다시 튀면 AI에게 연속인지 묻고, 예면 한 줄을 붙인다. 아니오면 옛 이야기를 닫고 새 이야기를 연다
+  거르기  묶음의 제목들이 한 사건이 아니면(play · earnings처럼 낱말만 같은 무관한 기사) 버린다. judge에게 묻는다
+  이어 가기  살아 있는 이야기의 대표 낱말이 다시 튀면 AI에게 후속인지 묻고, 예면 한 줄을 붙인다. 아니오면 옛 이야기를 닫고 새 이야기를 연다.
+          새 묶음이 살아 있는 이야기와 낱말 조각을 공유할 때도(anthropic ipo 와 anthropic · ipo) 후속인지 묻고, 예면 그 이야기에 붙인다
+  이야기  남은 묶음은 새 이야기(하루 MAX_NEW개, 제목 많은 순). 생기기 전의 평소(base)를 고정해 둔다
   사라짐  대표 낱말이 고정된 평소의 KEEP배 아래로 FADE_DAYS일 이어지면 그래프에서 빠진다(DB에는 남는다)
 
-AI가 하는 일은 둘: 두 제목 묶음이 같은 이야기인지 예/아니오, 제목들을 우리말 한 줄로 옮기기. 무엇을 올릴지 · 크기는 건수가 정한다.
-read(day) -> [(매체, 제목, 주소)], llm(prompt) -> str (테스트는 가짜를 넘긴다).
+AI가 하는 일은 셋: 두 제목 묶음이 같은 이야기(의 후속)인지 예/아니오, 제목들이 한 사건인지 예/아니오, 제목들을 우리말 한 줄로 옮기기.
+무엇이 중요한지 · 크기는 건수가 정한다. 한 줄은 llm(Haiku), 예/아니오 두 가지는 judge(Sonnet)가 한다.
+2026-12-04에 21일치로 견준 결과: 한 사건인지는 Haiku가 코어위브 · IMF를 버렸고(89/111, Sonnet 111/111),
+같은 이야기인지는 Haiku가 같은 날의 암호화 · 양자 묶음과 중간선거 묶음을 갈랐다(0.2, Sonnet 0.85 이상).
+read(day) -> [(매체, 제목, 주소)], llm(prompt) · judge(prompt) -> str (테스트는 가짜를 넘긴다).
 """
 
 import gzip
@@ -34,7 +39,7 @@ SPIKE, ATTACH = 2.5, 2.0  # 직전 BASE_DAYS일 최대 대비: 이야기를 여�
 BASE_DAYS, MIN_BASE_DAYS = 9, 5  # 평소를 재는 날 수, 이만큼 쌓이기 전에는 세기만 한다
 MIN_OUTLETS, MAX_SHARE = 3, 0.5  # 매체 수, 한 매체가 차지해도 되는 몫(틀 문구를 거른다)
 OVERLAP = 0.3  # 두 낱말이 이만큼 같은 제목에 나오면 한 묶음
-MAX_NEW, MAX_ASK = 5, 6  # 하루에 새로 여는 이야기 수, 묶음끼리 같은지 AI에게 묻는 횟수
+MAX_NEW, MAX_ASK = 5, 10  # 하루에 새로 여는 이야기 수, 묶음끼리 같은지 AI에게 묻는 횟수
 RESPIKE, RESPIKE_DAYS = 1.5, 3  # 살아 있는 이야기가 다시 튄 날: 직전 3일 최대의 1.5배
 KEEP, FADE_DAYS = 1.5, 30  # 고정된 평소의 이 배수 아래로 이만큼(날) 이어지면 사라진다
 LOWER = 0.2  # 제목에서 소문자로 이만큼 쓰이는 낱말은 회사 이름으로 보지 않는다(apple · target 같은 보통 낱말)
@@ -65,9 +70,12 @@ CALENDAR = _set(
 _WORD = re.compile(r"[A-Za-z][A-Za-z'&-]+")
 _SUFFIX = _set("inc corp corporation co company ltd plc holdings holding group the sa nv ag se lp llc trust class com")
 
-SAME_PROMPT = """Two groups of news headlines from {day}.
-Do both groups report the same news story (the same event, or its direct continuation)?
-Sharing a company or a topic is not enough: the event must be the same.
+# "같은 사건인가"로 물으면 상장 서류와 상장, 퇴진과 복귀를 다른 일로 본다(두 모델 모두) → "같은 이야기의 후속인가"로 묻는다
+SAME_PROMPT = """Group A is how a news story was reported on {da}. Group B is headlines from {db}.
+Is Group B the SAME ongoing story as Group A, or a later development of it: the same company or subject AND the same affair
+(for example a filing and then the listing it led to, a resignation and then the reinstatement, a crash and then its aftermath)?
+Answer false if they only share a company, a sector or a kind of event (two different companies' earnings, two different elections,
+the same company in two unrelated matters).
 
 Group A:
 {a}
@@ -77,7 +85,18 @@ Group B:
 
 Reply with JSON only, no other text:
 {{"same": true | false, "p": number}}
-p is your probability, from 0 to 1, that they are the same story.
+p is your probability, from 0 to 1, that B is the same story as A or continues it.
+"""
+
+ONE_PROMPT = """Below are news headlines from {day} that share the words: {terms}.
+Do most of them report ONE specific news story (one event, one company's news, one decision, one incident)?
+Answer false if they are unrelated stories that merely share a common word, or the same kind of routine news about many different companies (for example many companies' earnings).
+
+{titles}
+
+Reply with JSON only, no other text:
+{{"one": true | false, "p": number}}
+p is your probability, from 0 to 1, that they are one story.
 """
 
 LINE_PROMPT = """Below are news headlines from {day} about one news story.
@@ -233,16 +252,29 @@ def _headlines(day: dict, terms: list[str], titles: set[int], k: int = 5) -> lis
     return [day["titles"][i] for i in (first + rest)[:k]]
 
 
-def _same(llm, when: date, a: list[str], b: list[str]) -> tuple[bool, float]:
-    answer = _json(
-        llm(SAME_PROMPT.format(day=when, a="\n".join("- " + t for t in a), b="\n".join("- " + t for t in b)))
+def _ask(llm, prompt: str) -> dict:
+    """JSON 답을 읽는다. 글로 답하면(Sonnet이 100번에 한 번쯤) 한 번 더 묻는다."""
+    try:
+        return _json(llm(prompt))
+    except ValueError:
+        return _json(llm(prompt))
+
+
+def _same(llm, was: date, when: date, a: list[str], b: list[str]) -> tuple[bool, float]:
+    answer = _ask(
+        llm, SAME_PROMPT.format(da=was, db=when, a="\n".join("- " + t for t in a), b="\n".join("- " + t for t in b))
     )
     p = answer.get("p")
     return answer.get("same") is True, min(1.0, max(0.0, float(p))) if isinstance(p, (int, float)) else 0.0
 
 
+def _one(judge, when: date, terms: list[str], heads: list[str]) -> bool:
+    prompt = ONE_PROMPT.format(day=when, terms=", ".join(terms[:5]), titles="\n".join("- " + t for t in heads))
+    return _ask(judge, prompt).get("one") is True
+
+
 def _line(llm, when: date, heads: list[tuple[str, str, str]]) -> str | None:
-    answer = _json(llm(LINE_PROMPT.format(day=when, titles="\n".join("- " + t for _, t, _ in heads))))
+    answer = _ask(llm, LINE_PROMPT.format(day=when, titles="\n".join("- " + t for _, t, _ in heads)))
     return " ".join(str(answer.get("title") or "").split())[:60] or None
 
 
@@ -257,7 +289,7 @@ def alive(conn, asof: date) -> list[dict]:
     ).fetchall()
 
 
-def _one_day(conn, when: date, rows: list, llm, names: dict | None, n: dict) -> None:
+def _one_day(conn, when: date, rows: list, llm, judge, names: dict | None, n: dict) -> None:
     """하루치: 낱말 건수를 적고, 살아 있는 이야기를 잇고, 새 이야기를 연다."""
     day, by = count(rows), getattr(llm, "model", None)
     at = day["at"]
@@ -304,26 +336,62 @@ def _one_day(conn, when: date, rows: list, llm, names: dict | None, n: dict) -> 
 
     # 이어 가기: 살아 있는 이야기의 대표 낱말이 다시 튄 날에만 AI에게 묻는다
     held: set[str] = set()  # 살아 있는 이야기가 쥐고 있는 낱말(이 낱말로는 새 이야기를 열지 않는다)
+    living, asked = [], 0  # 오늘도 살아 있는 이야기(닫힌 것 제외), 같은지 물은 횟수
+
+    def last_of(story_id: int) -> tuple[date, list[str]]:
+        rows = conn.execute(
+            "SELECT day, headline FROM story_line WHERE story_id = %s ORDER BY day DESC LIMIT 3", (story_id,)
+        ).fetchall()
+        return rows[0]["day"], [r["headline"] for r in rows]
+
     for s in alive(conn, when - timedelta(days=1)):
         lead, here = s["lead"], len(at.get(s["lead"], ()))
         recent = _past(conn, before[:RESPIKE_DAYS], [lead])[lead]
         if here >= MIN_N and here >= KEEP * (s["base"] + 1) and here >= RESPIKE * recent:
-            last = conn.execute(
-                "SELECT headline FROM story_line WHERE story_id = %s ORDER BY day DESC LIMIT 3", (s["id"],)
-            ).fetchall()
             terms = [t for t in s["terms"] if t in at]
-            same, p = _same(llm, when, [r["headline"] for r in last], heads(terms, at[lead]))
-            n["asked"] += 1
+            was, old = last_of(s["id"])
+            same, p = _same(judge, was, when, old, heads(terms, at[lead]))
+            asked += 1
             if same:
                 n["lines"] += add_line(s["id"], lead, terms, at[lead], p)
             else:  # 같은 낱말의 다른 일: 옛 이야기를 닫고 그 낱말로 새 이야기를 연다(평소는 옛 이야기의 것 그대로)
                 conn.execute("UPDATE story SET closed = %s WHERE id = %s", (when, s["id"]))
                 n["stories"] += open_story(lead, terms, at[lead], s["base"])
+                held |= set(s["terms"])
+                continue
         held |= set(s["terms"])
+        living.append(s)
+
+    # 거르기: 낱말만 같고 한 사건이 아닌 묶음(play · earnings)은 버린다
+    found = []
+    for c in [c for c in clusters(day, base) if not held & set(c["terms"])][: MAX_NEW * 2]:
+        if _one(judge, when, c["terms"], [t for _, t, _ in _headlines(day, c["terms"], c["titles"])]):
+            found.append(c)
+        else:
+            n["dropped"] += 1
+
+    # 낱말 조각을 공유하는 살아 있는 이야기가 있으면 그 후속인지 묻는다(anthropic ipo 이야기와 anthropic · ipo · debut 묶음)
+    def words(terms: list[str]) -> set[str]:
+        return set(" ".join(terms).split())
+
+    for c in found[:]:
+        near = sorted(living, key=lambda s: -len(words(c["terms"]) & words(s["terms"])))[:2]
+        for s in [s for s in near if words(c["terms"]) & words(s["terms"])]:
+            if asked >= MAX_ASK:
+                break
+            was, old = last_of(s["id"])
+            same, p = _same(judge, was, when, old, heads(c["terms"], c["titles"]))
+            asked += 1
+            if same:
+                s["terms"] = s["terms"] + [t for t in c["terms"] if t not in s["terms"]]
+                conn.execute("UPDATE story SET terms = %s WHERE id = %s", (s["terms"], s["id"]))
+                if last_of(s["id"])[0] != when:  # 오늘 이미 붙인 줄이 있으면 낱말만 더한다
+                    n["lines"] += add_line(s["id"], c["lead"], c["terms"], c["titles"], p)
+                found.remove(c)
+                break
 
     # 같은 날 제목이 조금 겹치는 두 묶음은 같은 이야기일 수 있다(encryption 과 quantum). 대표 낱말이 닮은 묶음도 묻는다(midterm 과 midterms)
-    found = [c for c in clusters(day, base) if not held & set(c["terms"])][: MAX_NEW * 2]
-    asked, i = 0, 0
+    i = 0
     while i < len(found):
         j = i + 1
         while j < len(found):
@@ -331,7 +399,7 @@ def _one_day(conn, when: date, rows: list, llm, names: dict | None, n: dict) -> 
             near = a["titles"] & b["titles"] or a["lead"].startswith(b["lead"]) or b["lead"].startswith(a["lead"])
             if near and asked < MAX_ASK:
                 asked += 1
-                if _same(llm, when, heads(a["terms"], a["titles"]), heads(b["terms"], b["titles"]))[0]:
+                if _same(judge, when, when, heads(a["terms"], a["titles"]), heads(b["terms"], b["titles"]))[0]:
                     a["terms"] = sorted(set(a["terms"]) | set(b["terms"]), key=lambda t: (-len(at[t]), t))
                     a["titles"] |= b["titles"]
                     a["lead"] = max(a["lead"], b["lead"], key=lambda t: (len(at[t]), t))
@@ -345,16 +413,16 @@ def _one_day(conn, when: date, rows: list, llm, names: dict | None, n: dict) -> 
         n["stories"] += open_story(c["lead"], c["terms"], c["titles"], base[c["lead"]])
 
 
-def sync(conn, read, llm, today: date, since: date = START, names: dict | None = None) -> dict:
+def sync(conn, read, llm, today: date, since: date = START, names: dict | None = None, judge=None) -> dict:
     """since부터 어제까지, 아직 세지 않은 날의 제목을 받아 낱말을 세고 이야기를 만들거나 잇는다. 두 번 돌려도 늘지 않는다.
-    names: company_names()의 결과(없으면 회사를 붙이지 않는다).
-    돌려주는 값: {"days", "stories", "lines", "asked"} 새로 센 날 · 새 이야기 · 이어 붙인 줄 · 같은지 물은 횟수."""
-    n = dict.fromkeys(("days", "stories", "lines", "asked"), 0)
+    names: company_names()의 결과(없으면 회사를 붙이지 않는다). judge: 예/아니오(같은 이야기인지 · 한 사건인지)를 묻는 AI(없으면 llm).
+    돌려주는 값: {"days", "stories", "lines", "asked", "dropped"} 새로 센 날 · 새 이야기 · 이어 붙인 줄 · 같은지 물은 횟수 · 한 사건이 아니라 버린 묶음."""
+    n = dict.fromkeys(("days", "stories", "lines", "asked", "dropped"), 0)
     done = {r["day"] for r in conn.execute("SELECT DISTINCT day FROM term_day")}
     when = since
     while when < today:
         if when not in done and (rows := read(when)):
-            _one_day(conn, when, rows, llm, names or {}, n)
+            _one_day(conn, when, rows, llm, judge or llm, names or {}, n)
             conn.commit()
             n["days"] += 1
         when += timedelta(days=1)

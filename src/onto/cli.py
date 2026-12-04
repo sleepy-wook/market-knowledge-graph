@@ -6,6 +6,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 LLM_MODEL = "claude-haiku-5-5"
+JUDGE_MODEL = "claude-sonnet-5-5"  # 이야기의 예/아니오 판단만(story.py 머리말)
 
 
 def load_env(path: Path = Path(".env")) -> None:
@@ -120,7 +121,8 @@ def main(argv: list[str] | None = None) -> None:
         with connect(os.environ["ONTO_DSN"]) as conn:
             apply_schema(conn)
             stats = story.sync(
-                conn, story.Gal(args.workers), claude_llm(), date.today(), since=args.since or story.START, names=names
+                conn, story.Gal(args.workers), claude_llm(), date.today(), since=args.since or story.START, names=names,
+                judge=claude_llm(JUDGE_MODEL),
             )
         print(f"{date.today()} story-sync: {stats}")
         return

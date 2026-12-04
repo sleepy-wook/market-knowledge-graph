@@ -35,16 +35,20 @@ class Feed:
 
 
 def fake_llm(same: bool = True):
-    """같은 이야기인지 물으면 same을, 한 줄을 물으면 "한 줄: 첫 제목"을 답한다. 받은 프롬프트는 .asked · .lines에 남는다."""
+    """같은 이야기인지 물으면 same을, 한 사건인지 물으면 예를, 한 줄을 물으면 "한 줄: 첫 제목"을 답한다.
+    받은 프롬프트는 .asked · .ones · .lines에 남는다."""
 
     def llm(prompt: str) -> str:
         if "Group A" in prompt:
             llm.asked.append(prompt)
             return json.dumps({"same": same, "p": 0.97 if same else 0.08})
+        if '"one"' in prompt:
+            llm.ones.append(prompt)
+            return json.dumps({"one": True, "p": 0.9})
         llm.lines.append(prompt)
         return json.dumps({"title": "한 줄: " + prompt.split("\n- ", 1)[1].split("\n")[0]})
 
-    llm.asked, llm.lines, llm.model = [], [], "fake"
+    llm.asked, llm.ones, llm.lines, llm.model = [], [], [], "fake"
     return llm
 
 
@@ -62,7 +66,7 @@ def test_2_only_words_that_really_spike_across_outlets_become_stories(db):
         + titles("Markets", 6),  # 평소 6건 → 12건: 2.5배가 안 됨
     })  # fmt: skip
     n = story.sync(db, feed, fake_llm(), day(7), since=D0)
-    assert n == {"days": 7, "stories": 1, "lines": 0, "asked": 0}
+    assert n == {"days": 7, "stories": 1, "lines": 0, "asked": 0, "dropped": 0}
     assert [(s["lead"], s["opened"], s["base"]) for s in stories(db)] == [("coreweave", day(6), 4)]
     assert db.execute("SELECT n FROM term_day WHERE term = 'coreweave' AND day = %s", (day(6),)).fetchone()["n"] == 15
     assert not db.execute("SELECT 1 FROM term_day WHERE n < 5").fetchall()  # 5건 이상만 적는다
@@ -99,7 +103,7 @@ def test_5_a_new_spike_adds_a_line_when_the_model_says_same_story(db):
     feed, llm = continuing(True)
     story.sync(db, feed, llm, day(9), since=D0)  # 06 생김, 07 · 08은 높지만 다시 튀지 않음
     assert len(llm.lines) == 1 and llm.asked == []  # 튀지 않은 날에는 AI를 부르지 않는다
-    assert story.sync(db, feed, llm, day(10), since=D0) == {"days": 1, "stories": 0, "lines": 1, "asked": 1}
+    assert story.sync(db, feed, llm, day(10), since=D0) == {"days": 1, "stories": 0, "lines": 1, "asked": 1, "dropped": 0}
     assert len(stories(db)) == 1
     lines = db.execute("SELECT day, n, p FROM story_line ORDER BY day").fetchall()
     assert [(r["day"], r["n"], r["p"] and float(r["p"])) for r in lines] == [(day(6), 15, None), (day(9), 30, 0.97)]
@@ -108,11 +112,46 @@ def test_5_a_new_spike_adds_a_line_when_the_model_says_same_story(db):
 
 def test_5_a_new_spike_opens_a_new_story_when_the_model_says_different(db):
     feed, llm = continuing(False)
-    assert story.sync(db, feed, llm, day(10), since=D0) == {"days": 10, "stories": 2, "lines": 0, "asked": 1}
+    assert story.sync(db, feed, llm, day(10), since=D0) == {"days": 10, "stories": 2, "lines": 0, "asked": 1, "dropped": 0}
     old, new = stories(db)
     assert (old["closed"], new["opened"], new["closed"], new["base"]) == (day(9), day(9), None, old["base"])
     assert [s["id"] for s in story.read(db, day(8))] == [old["id"]]  # 그 전날로 보면 옛 이야기
     assert [s["id"] for s in story.read(db, day(9))] == [new["id"]]
+
+
+def test_4_a_cluster_that_is_not_one_event_is_dropped_by_the_judge(db):
+    feed = Feed({6: titles("Coreweave", 15) + titles("Play", 15)})
+    asked = []
+
+    def judge(prompt: str) -> str:
+        asked.append(prompt)
+        return "It is hard to say." if len(asked) == 1 else json.dumps({"one": "Coreweave" in prompt})  # 글로 답하면 다시 묻는다
+
+    n = story.sync(db, feed, fake_llm(), day(7), since=D0, judge=judge)
+    assert (n["stories"], n["dropped"], len(asked)) == (1, 1, 3) and [s["lead"] for s in stories(db)] == ["coreweave"]
+
+
+def sharing_a_word(same: bool):
+    """'anthropic ipo' 이야기가 생긴 다음 날 'anthropic debut'가 튄다. 두 낱말 묶음만 튀게 낱말 하나씩은 날마다 흔하다."""
+    usual = titles("Anthropic", 16) + titles("Ipo", 16) + titles("Debut", 16)
+    feed = Feed({**dict.fromkeys(range(6), usual), 6: usual + titles("Anthropic Ipo", 15),
+                 7: usual + titles("Anthropic Debut", 15)})  # fmt: skip
+    return feed, fake_llm(same)
+
+
+def test_5_a_cluster_sharing_a_word_with_a_story_joins_it_when_the_model_says_so(db):
+    feed, llm = sharing_a_word(True)
+    n = story.sync(db, feed, llm, day(8), since=D0)
+    assert (n["stories"], n["lines"], n["asked"]) == (1, 1, 1)
+    (only,) = stories(db)
+    assert only["lead"] == "anthropic ipo" and only["terms"] == ["anthropic ipo", "anthropic debut"]
+    assert "Anthropic Ipo x" in llm.asked[0].split("Group B:")[0] and "Anthropic Debut x" in llm.asked[0].split("Group B:")[1]
+
+
+def test_5_a_cluster_sharing_a_word_opens_its_own_story_when_the_model_says_different(db):
+    feed, llm = sharing_a_word(False)
+    assert story.sync(db, feed, llm, day(8), since=D0)["stories"] == 2
+    assert [(s["lead"], s["closed"]) for s in stories(db)] == [("anthropic ipo", None), ("anthropic debut", None)]
 
 
 def test_6_7_a_story_exists_only_between_its_first_day_and_thirty_quiet_days(db):
@@ -121,7 +160,7 @@ def test_6_7_a_story_exists_only_between_its_first_day_and_thirty_quiet_days(db)
     story.sync(db, feed, llm, day(9), since=D0)
     calls, prompts = len(feed.calls), len(llm.lines)
     again = story.sync(db, feed, llm, day(9), since=D0)  # 두 번 돌려도 늘지 않고, 받지도 묻지도 않는다
-    assert again == {"days": 0, "stories": 0, "lines": 0, "asked": 0}
+    assert again == {"days": 0, "stories": 0, "lines": 0, "asked": 0, "dropped": 0}
     assert len(feed.calls) == calls and len(llm.lines) == prompts and len(stories(db)) == 1
 
     def node(asof: date):
