@@ -37,7 +37,10 @@ def at(db, day: str, filings: bool = False) -> tuple[dict, dict]:
 
 def test_a1_later_nodes_and_links_are_absent(db, world):
     nodes, links = at(db, "2026-02-15")
-    assert WAR not in nodes and not links  # 공격 전: 사건도, 그 뒤에 말해진 선도 없다
+    # 공격 전: 사건도, 그 뒤에 말해진 선도 없다. 있는 것은 연준법 선과 1월 성명이 말한 것뿐
+    january = {("series:unrate", "fed", "fed"), ("series:cpi", "fed", "fed"), ("fed", "series:policy", "fed")}
+    assert WAR not in nodes and not [k for k in links if k[2] not in ("law", "fed")]
+    assert {k for k in links if k[2] == "fed"} <= january
     assert nodes["fed"]["title"] == "연준: 동결 (3.50~3.75%)" and "series:brent" in nodes
     for day in ("2026-03-20", "2026-07-01", "2026-12-03"):
         nodes, links = at(db, day)
@@ -125,3 +128,11 @@ def test_a5_public_api(db, world):
     february = web.get("/api/graph?asof=2026-02-15").json()
     assert february["asof"] == "2026-02-15" and len(february["nodes"]) < len(data["nodes"])
     assert web.get("/api/graph?asof=nonsense").status_code == 400
+
+
+def test_a6_the_fed_act_lines_live_on_every_day(db, world):
+    for day in ("2026-02-15", "2026-07-01", "2026-12-03"):
+        _, links = at(db, day)
+        law = {k: x for k, x in links.items() if k[2] == "law"}
+        assert set(law) == {(f"series:{s}", "fed", "law") for s in ("unrate", "cpi", "y10")}
+        assert all(x["pull"] == 2 and x["source"] == "연준법" for x in law.values())  # 흐려지지 않는다

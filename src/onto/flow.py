@@ -3,6 +3,8 @@
   지표  FRED 공개 CSV(키 없음). 원자료는 EIA · BLS · 연준의 공공 자료
   사건  연준 성명(fomc) · 물가 발표(cpi) · 뉴스(news: 손으로 넣은 것과 news.py가 고른 것. 제목 + 링크만)
   주장  출처가 말한 "A → B". 연준 성명에서는 AI가 뽑되, 이미 있는 점끼리만 잇고 인용문이 원문에 그대로 있을 때만 받는다
+        코드가 만드는 주장(extracted_by 'rule'): 연준법 2A조(지표 → 연준법) · 성명의 결정 문장(연준 → 기준금리)
+        · 성명 문장에 지표 이름이 나온 것(지표 → 연준, 언급만). 인용문은 원문에서 그대로 잘라 대조한다
 
 fetch(url) -> bytes, llm(prompt) -> str (테스트는 가짜를 넘긴다).
 """
@@ -23,6 +25,27 @@ HISTORY = 24  # since보다 이만큼(달) 앞에서부터 받는다: 전년 대
 FOMC_CALENDAR = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
 FOMC_URL = "https://www.federalreserve.gov/newsevents/pressreleases/monetary{ymd}a.htm"
 CPI_URL = "https://www.bls.gov/news.release/archives/cpi_{mdy}.htm"
+# 연준법 2A조: 연준이 좇아야 할 목표. 마지막 개정일을 '말한 날'로 둔다(조문 끝의 개정 이력: Dec. 27, 2000)
+LAW_URL = "https://www.federalreserve.gov/aboutthefed/section2a.htm"
+LAW_DAY = date(2000, 12, 27)
+LAW_QUOTE = (
+    "The Board of Governors of the Federal Reserve System and the Federal Open Market Committee shall maintain long run "
+    "growth of the monetary and credit aggregates commensurate with the economy's long run potential to increase "
+    "production, so as to promote effectively the goals of maximum employment, stable prices, and moderate long-term "
+    "interest rates."
+)
+LAW_GOALS = ("unrate", "cpi", "y10")  # 최대 고용 · 물가 안정 · 적정 장기 금리
+RULE = "rule"  # 코드가 만든 주장의 extracted_by
+# 성명 문장에 이 낱말이 나오면 그 지표를 언급한 것(첫 문장 하나만). 2년물 · 달러는 성명이 부르는 낱말이 없어 두지 않는다
+MENTIONS = {
+    "unrate": re.compile(r"unemployment rate|labor market", re.IGNORECASE),
+    "cpi": re.compile(r"\binflation\b", re.IGNORECASE),
+    "cpi_energy": re.compile(r"\benergy\b", re.IGNORECASE),
+    "brent": re.compile(r"\boil\b", re.IGNORECASE),
+    "y10": re.compile(r"long(?:er)?-term interest rates|treasury yields", re.IGNORECASE),
+}
+_SENTENCE = re.compile(r"(?<=[.:])\s+(?=[A-Z])")  # 콜론에서도 끊는다: "...by a 12 – 0 vote: The Committee decided ..."
+_JUNK = re.compile(r"^(?:-->\s*)+")  # 페이지 글에 남는 주석 꼬리
 
 # id: (FRED 이름, 화면 이름, 단위, 원자료를 낸 곳, 월간이면 발표 번호(rid), 전년 대비로 읽는가)
 # 월간 값은 발표일에야 알려진다. 전년 대비로 읽는 것은 지수로 저장하고 읽을 때 %로 바꾼다
@@ -129,6 +152,22 @@ def extract_claims(text: str, day: date, allowed: dict[str, str], llm) -> tuple[
     return kept, rejected
 
 
+def rule_claims(text: str) -> list[dict]:
+    """성명 글 → 코드가 찾은 주장: 결정 문장(decision → policy, 세기 3)과 지표 이름이 나온 첫 문장(지표 → decision, 세기 1).
+    {"from", "to", "strength", "quote"}. 인용문은 성명 본문의 한 문장 그대로(300자 넘는 문장은 버린다)."""
+    sentences = [_JUNK.sub("", x.strip()) for x in _SENTENCE.split(_statement_body(text))]
+    sentences = [x for x in sentences if 0 < len(x) <= 300]
+    out = []
+    decision = next((x for x in sentences if _DECISION.search(x)), None)
+    if decision:
+        out.append({"from": "decision", "to": "policy", "strength": 3, "quote": decision})
+    for sid, word in MENTIONS.items():
+        said = next((x for x in sentences if word.search(x)), None)
+        if said:
+            out.append({"from": sid, "to": "decision", "strength": 1, "quote": said})
+    return [c for c in out if verify_quote(c["quote"], text)]
+
+
 def _end(conn, ref: str, this: int | None = None) -> tuple[int | None, str | None]:
     """점 이름 → (사건 id, 지표 id) 중 하나. 'decision'은 지금 읽는 성명의 사건."""
     if ref == "decision" and this is not None:
@@ -173,8 +212,9 @@ def _months_back(d: date, n: int) -> date:
 def sync(conn, fetch, llm, today: date, since: date = START, reread: bool = False) -> dict:
     """지표 값 · 물가 발표 · 연준 성명을 받아 넣고, 아직 안 읽은 성명에서 주장을 뽑는다. 두 번 돌려도 줄이 늘지 않는다.
     llm이 None이면 주장 뽑기는 건너뛴다. reread면 읽은 성명도 다시 읽어 그 성명의 주장을 갈아 끼운다.
-    돌려주는 값: {"observations", "events", "claims", "rejected"} 새로 들어간 수."""
-    n = dict.fromkeys(("observations", "events", "claims", "rejected"), 0)
+    코드가 만드는 주장(연준법 · 결정 · 언급)은 AI 없이도 넣는다. AI가 같은 두 점을 이미 이었으면 AI 쪽을 남긴다.
+    돌려주는 값: {"observations", "events", "claims", "rejected", "rules"} 새로 들어간 수(rules: 코드가 만든 주장)."""
+    n = dict.fromkeys(("observations", "events", "claims", "rejected", "rules"), 0)
     start = _months_back(since, HISTORY)
 
     # 1. 발표일: 월간 값의 '알려진 날'(3월 물가 → 4월 10일)
@@ -232,10 +272,34 @@ def sync(conn, fetch, llm, today: date, since: date = START, reread: bool = Fals
         d = parse_decision(pages[url])
         title = f"연준: {d[0]} ({d[1]:.2f}~{d[2]:.2f}%)" if d else "연준 성명"
         n["events"] += _add_event(conn, key, "fomc", day, day, title, "연준", url, "policy")
-    if llm is None:
-        return n
-
     # 5. 아직 안 읽은 성명에서 주장 뽑기. 그날까지 알려진 최근 반년의 손으로 넣은 사건만 이을 수 있다
+    if llm is not None:
+        _read_statements(conn, fetch, llm, today, since, reread, pages, n)
+
+    # 6. 코드가 만드는 주장. AI 뒤에 넣는다: 같은 두 점은 AI가 원인으로 뽑은 쪽이 남게(ON CONFLICT DO NOTHING).
+    #    이미 코드 주장이 있는 문서는 다시 받지 않는다(다시 읽기로 지워졌으면 다시 넣는다)
+    done = {r["url"] for r in conn.execute("SELECT DISTINCT url FROM claim WHERE extracted_by = %s", (RULE,))}
+    for ev in conn.execute("SELECT id, url, happened FROM event WHERE kind = 'fomc' ORDER BY happened").fetchall():
+        if ev["url"] in done:
+            continue
+        text = pages.get(ev["url"]) or html_to_text(fetch(ev["url"]).decode("utf-8", "replace"))
+        for c in rule_claims(text):
+            n["rules"] += _add_claim(
+                conn, _end(conn, c["from"], ev["id"]), _end(conn, c["to"], ev["id"]), c["strength"], ev["happened"],
+                c["quote"], True, "연준", ev["url"], RULE,
+            )  # fmt: skip
+    if LAW_URL not in done and verify_quote(LAW_QUOTE, html_to_text(fetch(LAW_URL).decode("utf-8", "replace"))):
+        _add_event(conn, "law-2a", "law", LAW_DAY, LAW_DAY, "연준법 2A조: 통화정책 목표", "연준법", LAW_URL)
+        law = conn.execute("SELECT id FROM event WHERE key = 'law-2a'").fetchone()["id"]
+        for sid in LAW_GOALS:
+            n["rules"] += _add_claim(
+                conn, (None, sid), (law, None), 2, LAW_DAY, LAW_QUOTE, True, "연준법", LAW_URL, RULE
+            )
+    return n
+
+
+def _read_statements(conn, fetch, llm, today: date, since: date, reread: bool, pages: dict, n: dict) -> None:
+    """아직 안 읽은 성명(reread면 since 뒤 전부)에서 AI로 주장을 뽑아 n에 센다."""
     if reread:
         conn.execute("UPDATE event SET read_at = NULL WHERE kind = 'fomc' AND happened >= %s", (since,))
     todo = conn.execute("SELECT id, url, happened FROM event WHERE kind = 'fomc' AND read_at IS NULL ORDER BY happened")
@@ -248,14 +312,15 @@ def sync(conn, fetch, llm, today: date, since: date = START, reread: bool = Fals
         allowed = {r["key"]: f"{r['title']} ({r['happened']})" for r in near}
         kept, bad = extract_claims(text, ev["happened"], allowed, llm)
         n["rejected"] += len(bad)
-        conn.execute("DELETE FROM claim WHERE url = %s AND verified", (ev["url"],))  # 다시 읽을 때: 이 성명의 옛 주장을 갈아 끼운다
+        conn.execute(
+            "DELETE FROM claim WHERE url = %s AND verified", (ev["url"],)
+        )  # 다시 읽을 때: 이 성명의 옛 주장을 갈아 끼운다
         for c in kept:
             n["claims"] += _add_claim(
                 conn, _end(conn, c["from"], ev["id"]), _end(conn, c["to"], ev["id"]), c["strength"], ev["happened"],
                 c["quote"], True, "연준", ev["url"], getattr(llm, "model", None),
             )  # fmt: skip
         conn.execute("UPDATE event SET read_at = %s WHERE id = %s", (today, ev["id"]))
-    return n
 
 
 def add_event(conn, title: str, happened: date, url: str, source: str, known: date | None = None) -> str:
@@ -314,7 +379,7 @@ def read(conn, asof: date | None = None, since: date = START) -> dict:
     claims = conn.execute(
         "SELECT c.id, coalesce('event:' || fe.key, 'series:' || c.from_series) AS \"from\", "
         "coalesce('event:' || te.key, 'series:' || c.to_series) AS \"to\", "
-        "c.kind, c.strength, c.stated, c.quote, c.verified, c.source, c.url "
+        "c.kind, c.strength, c.stated, c.quote, c.verified, c.source, c.url, c.extracted_by AS by "
         "FROM claim c LEFT JOIN event fe ON fe.id = c.from_event LEFT JOIN event te ON te.id = c.to_event "
         "WHERE c.stated <= %(a)s AND c.stated >= %(s)s AND coalesce(fe.known, c.stated) <= %(a)s "
         "AND coalesce(te.known, c.stated) <= %(a)s AND coalesce(fe.happened, c.stated) >= %(s)s "

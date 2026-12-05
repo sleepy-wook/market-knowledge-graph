@@ -62,7 +62,8 @@ TOOLS = [
         "name": "node",
         "description": "One node by id (from find) with its details (an indicator's 'change' is its value minus the value "
         "91 days earlier; a story's 'lines' are its headlines by day) and its links: the other end, kind "
-        "(fed statement, article, customer, exposure from a 10-K, filing, story), the day stated, the quoted sentence, "
+        "(fed statement, law = a goal the Federal Reserve Act gives the Fed, article, customer, exposure from a 10-K, "
+        "filing, story), the day stated, the quoted sentence, "
         "the source and its url.",
         "input_schema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
     },

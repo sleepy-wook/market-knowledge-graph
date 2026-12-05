@@ -1,5 +1,5 @@
 """원인 사슬 자료: 날짜 기준 읽기 · 성명에서 주장 뽑기. Postgres(ONTO_TEST_DSN)가 필요하다.
-자료는 2026년치 실제 응답을 녹화한 것(FRED CSV · 발표 일정 · 연준 성명 7건)."""
+자료는 2026년치 실제 응답을 녹화한 것(FRED CSV · 발표 일정 · 연준 성명 7건 · 연준법 2A조 쪽)."""
 
 from datetime import date
 
@@ -9,6 +9,7 @@ from conftest import make_llm
 from onto import flow
 
 SINCE, TODAY = date(2026, 1, 1), date(2026, 12, 3)
+EVER = date(1900, 1, 1)
 NPR = "https://www.npr.org/2026/03/01/nx-s1-5731584/oil-prices-iran-us-israel-attacks-war"
 
 
@@ -68,7 +69,9 @@ def test_c2_march_cpi_appears_on_its_release_day(db, chain):
 
 def test_c3_only_quotes_found_in_the_source_between_known_points(db, chain):
     claims = flow.read(db, since=SINCE)["claims"]
-    got = {(c["from"], c["to"], c["kind"], c["stated"]) for c in claims}
+    got = {
+        (c["from"], c["to"], c["kind"], c["stated"]) for c in claims if c["by"] != "rule"
+    }  # 코드가 만든 선은 아래 d 검사가 본다
     assert got == {
         ("series:cpi_energy", "series:cpi", "cause", date(2026, 6, 17)),
         ("series:cpi_energy", "series:cpi", "cause", date(2026, 7, 29)),  # 7월 성명도 같은 문장을 다시 썼다
@@ -87,7 +90,7 @@ def test_c3_only_quotes_found_in_the_source_between_known_points(db, chain):
 
 def test_sync_twice_adds_nothing(db, chain, fake_fetch):
     again = flow.sync(db, fake_fetch, make_llm("flow_claims"), TODAY, since=SINCE)
-    assert again == {"observations": 0, "events": 0, "claims": 0, "rejected": 0}
+    assert again == {"observations": 0, "events": 0, "claims": 0, "rejected": 0, "rules": 0}
 
 
 def test_manual_entries_are_checked(db, chain):
@@ -100,3 +103,51 @@ def test_manual_entries_are_checked(db, chain):
     assert (
         flow.add_claim(db, "news-2026-03-01-1", "brent", NPR, "NPR", date(2026, 3, 1)) is False
     )  # 같은 출처의 같은 주장
+
+
+def rules(db) -> dict:
+    """코드가 만든 선: (from, to) → 주장"""
+    return {(c["from"], c["to"]): c for c in flow.read(db, since=EVER)["claims"] if c["by"] == "rule"}
+
+
+def test_d1_the_fed_act_ties_three_indicators_only_when_its_text_says_so(db, chain, fake_fetch):
+    law = {k: c for k, c in rules(db).items() if c["url"] == flow.LAW_URL}
+    assert set(law) == {(f"series:{s}", "event:law-2a") for s in ("unrate", "cpi", "y10")}
+    for c in law.values():
+        assert c["verified"] and c["source"] == "연준법" and c["stated"] == date(2000, 12, 27)
+        assert "maximum employment, stable prices, and moderate long-term interest rates" in c["quote"]
+
+    # 조문이 바뀌어 인용문이 원문에 없으면 넣지 않는다
+    db.execute("DELETE FROM claim WHERE url = %s", (flow.LAW_URL,))
+
+    def changed(url):
+        body = fake_fetch(url)
+        return body.replace(b"moderate long-term interest rates", b"something else") if url == flow.LAW_URL else body
+
+    flow.sync(db, changed, make_llm("flow_claims"), TODAY, since=SINCE)
+    assert not [c for c in rules(db).values() if c["url"] == flow.LAW_URL]
+
+
+def test_d2_each_statement_ties_the_fed_to_the_policy_rate_by_its_decision(db, chain):
+    days = ["2026-01-28", "2026-03-18", "2026-04-29", "2026-06-17", "2026-07-29", "2026-09-16", "2026-10-28"]
+    got = rules(db)
+    for day in days:
+        c = got[(f"event:fomc-{day}", "series:policy")]
+        assert c["kind"] == "cause" and c["strength"] == 3 and c["verified"] and "decided to" in c["quote"]
+        assert "vote:" not in c["quote"] and "-->" not in c["quote"]  # 결정 문장 하나만
+    assert "decided to raise" in got[("event:fomc-2026-09-16", "series:policy")]["quote"]
+
+
+def test_d3_a_statement_naming_an_indicator_ties_it_as_a_mention(db, chain):
+    c = rules(db)[("series:unrate", "event:fomc-2026-10-28")]
+    assert c["kind"] == "mention" and c["strength"] == 1 and c["stated"] == date(2026, 10, 28)
+    assert c["quote"] == "Job gains have kept pace with the workforce, and the unemployment rate has changed little."
+    # AI가 원인으로 뽑은 선이 있으면 그쪽을 남긴다(9월 성명의 물가)
+    assert ("series:cpi", "event:fomc-2026-09-16") not in rules(db)
+
+
+def test_d4_no_line_without_the_word(db, chain):
+    froms = {(a, b) for a, b in rules(db)}
+    assert not [x for x in froms if x[0] in ("series:y2", "series:dollar")]
+    assert ("series:cpi_energy", "event:fomc-2026-10-28") not in froms  # 10월 성명은 에너지를 말하지 않는다
+    assert ("series:cpi_energy", "event:fomc-2026-04-29") in froms  # 4월 성명은 말한다

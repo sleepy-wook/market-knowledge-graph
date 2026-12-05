@@ -225,6 +225,7 @@ function linkItem(l, me) {
   li.append(el("span", "meta", l.from === me ? "여기서 나가는 선" : "여기로 들어오는 선"), jump(other, state.byId.get(other).label));
   const how = l.kind === "customer" ? `${l.fiscal_year} 회계연도 매출 비중, 공시 표현 "${l.share || "큰 고객"}"`
     : l.kind === "filing" ? "이 회사가 낸 공시"
+    : l.kind === "law" ? "연준법이 연준에 맡긴 목표"
     : l.kind === "story" ? (/^(company|listed):/.test(l.to) ? `제목에 이 회사 이름이 나온 이야기 (${l.match})` : `이야기의 낱말 "${l.match}"가 이 지표를 가리킵니다`)
     : (l.kind === "exposure" ? EXPOSED : STRENGTH)[l.strength] + ` (세기 ${l.strength})`;
   li.append(el("span", "meta", `${sayer(l)}, ${l.stated}: ${how}`));

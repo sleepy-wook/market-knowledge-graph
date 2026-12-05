@@ -2,7 +2,7 @@
 
 점    지표 · 연준(회의마다가 아니라 하나) · 뉴스 사건(선이 있으면 1년, 없으면 30일) · 회사 · 큰 고객 · 회사 공시 속보(8-K, 90일)
       · 이야기(일반 뉴스 제목에서 튄 낱말 묶음. 기사가 평소로 돌아온 채 30일이 지나면 빠진다. 아직 선이 없다)
-선    연준 선은 그날 기준 가장 최근에 읽은 성명이 말할 때만, 10-K 선(고객 · 영향받는 지표)은 그날 기준 최근 10-K 것만,
+선    연준법 선은 늘, 연준 선은 그날 기준 가장 최근에 읽은 성명이 말할 때만, 10-K 선(고객 · 영향받는 지표)은 그날 기준 최근 10-K 것만,
       기사 · 사건 목록의 선은 남되 1년에 걸쳐 흐려진다
 점수  (연결 + 움직임 + 최근성) ÷ 3. 셋 다 0~1이고 세면 나오는 숫자다(AI가 매기지 않는다)
       이야기의 움직임은 크기(그날 건수 ÷ 생기기 전의 평소)를 BIG_STORY로 나눈 것
@@ -73,7 +73,7 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
     {"asof", "first", "last", "nodes": [{"id", "type", "label", "score", "parts": {"links", "move", "recent"}, ...}],
      "links": [{"from", "to", "kind", "strength", "pull"(세기 × 흐림), "stated", "quote", "verified", "source", "url"}]}
     type: indicator · fed · event · company · listed(이야기 제목에 이름이 나온 상장사. 공시는 받지 않았다) · customer · filing(8-K) · story(낱말 묶음: size · n · base · tickers · spark · lines).
-    kind: fed(성명) · article(기사 · 사건 목록) · customer · exposure(10-K) · filing(이 회사의 공시)
+    kind: fed(성명: AI가 뽑은 원인 · 결정 문장 · 지표 이름이 나온 문장) · law(연준법 2A조의 목표) · article(기사 · 사건 목록) · customer · exposure(10-K) · filing(이 회사의 공시)
           · story(이야기의 낱말이 지표 이름이거나 이야기에 붙은 회사가 그래프의 회사. "match"에 그 낱말 · 티커).
     수량 · 금액 · 계좌는 나가지 않는다(계획은 '계획 있는 종목' 표시만)."""
     today = today or date.today()
@@ -139,8 +139,8 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
         own[ref] = r["filed"]
 
     def end(ref: str) -> str | None:
-        """주장의 끝을 그래프의 점으로: 연준 결정은 연준 점, 물가 발표는 소비자물가 점. 그래프에 없는 점이면 None."""
-        if ref in events and events[ref]["kind"] == "fomc":
+        """주장의 끝을 그래프의 점으로: 연준 결정 · 연준법은 연준 점, 물가 발표는 소비자물가 점. 그래프에 없는 점이면 None."""
+        if ref in events and events[ref]["kind"] in ("fomc", "law"):
             ref = "fed"
         elif ref in events and events[ref]["kind"] == "cpi":
             ref = "series:cpi"
@@ -163,7 +163,10 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
     statements = {e["url"] for e in fomc}
     for c in data["claims"]:
         strength = c["strength"] or (1 if c["kind"] == "mention" else 2)
-        if c["url"] in statements:
+        if c["url"] == flow.LAW_URL:  # 연준법: 법이 바뀌지 않는 한 늘 살아 있고 흐려지지 않는다
+            link(end(c["from"]), end(c["to"]), "law", strength, strength, c["stated"], c["quote"], True,
+                 c["source"], c["url"])  # fmt: skip
+        elif c["url"] in statements:
             if read_one and c["url"] == read_one["url"]:
                 link(end(c["from"]), end(c["to"]), "fed", strength, strength, c["stated"], c["quote"], True,
                      c["source"], c["url"])  # fmt: skip

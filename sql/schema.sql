@@ -121,12 +121,12 @@ CREATE TABLE IF NOT EXISTS observation (
 	known		date NOT NULL,
 	PRIMARY KEY (series_id, period)
 );
--- 사건: 날짜가 박힌 사실 하나. fomc 연준 결정 · cpi 물가 발표 · news 손으로 넣은 사건(제목 + 링크만)
+-- 사건: 날짜가 박힌 사실 하나. fomc 연준 결정 · cpi 물가 발표 · news 손으로 넣은 사건(제목 + 링크만) · law 연준법 조문(목표)
 -- series_id: 화면에서 이 사건이 놓일 지표 줄(연준 결정은 기준금리 줄). 없으면 맨 위 사건 줄
 CREATE TABLE IF NOT EXISTS event (
 	id			bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	key			text NOT NULL UNIQUE,	-- 예: fomc-2026-06-17 · cpi-2026-03 · news-2026-03-01-1
-	kind		text NOT NULL CHECK (kind in ('fomc', 'cpi', 'news')),
+	kind		text NOT NULL CHECK (kind in ('fomc', 'cpi', 'news', 'law')),
 	happened	date NOT NULL,
 	known		date NOT NULL,
 	title		text NOT NULL,
@@ -158,6 +158,9 @@ CREATE TABLE IF NOT EXISTS claim (
 
 -- 마일스톤 5: 선의 세기. 3 직접 원인 · 2 여러 원인 중 하나 · 1 언급만(kind = mention). 옛 줄은 비어 있을 수 있다
 ALTER TABLE claim ADD COLUMN IF NOT EXISTS strength smallint CHECK (strength BETWEEN 1 AND 3);
+-- 연준 쪽 선 넓히기: 연준법 조문도 사건으로 둔다(이미 만든 DB의 검사 조건도 바꾼다)
+ALTER TABLE event DROP CONSTRAINT IF EXISTS event_kind_check;
+ALTER TABLE event ADD CONSTRAINT event_kind_check CHECK (kind in ('fomc', 'cpi', 'news', 'law'));
 -- 회사가 10-K에서 "이 지표에 영향받는다"고 쓴 것(지표 → 회사). 인용문은 원문에 그대로 있는 것만
 CREATE TABLE IF NOT EXISTS exposure (
 	cik			bigint NOT NULL REFERENCES company(cik),
