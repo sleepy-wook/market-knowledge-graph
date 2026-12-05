@@ -214,3 +214,12 @@ CREATE TABLE IF NOT EXISTS story_line (
 	extracted_by text,
 	PRIMARY KEY (story_id, day)
 );
+
+-- 마일스톤 9: 관심 종목. 매일 `onto refresh`가 켜진 줄의 회사만 공시를 받는다.
+-- 빼기는 active = false(수집만 멈춘다. 모은 자료는 남는다). 예: 319201 · 2026-12-05 · '장비주 대표' · true
+CREATE TABLE IF NOT EXISTS watch (
+	cik		bigint PRIMARY KEY REFERENCES company(cik),
+	added	date NOT NULL,
+	note	text,
+	active	boolean NOT NULL DEFAULT true
+);

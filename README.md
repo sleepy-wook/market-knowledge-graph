@@ -193,6 +193,7 @@ The full definition is one file, [`sql/schema.sql`](sql/schema.sql). It is appli
 | `recent_filings` | Filings since a date, with links to sec.gov |
 | `insider_trades` | Form 4 transactions, one row per line of the form |
 | `company_relations` | Major customers named in the 10-K, with quotes |
+| `watchlist`, `whats_new` | The companies refreshed every morning, and what they filed since a date |
 | `flow_asof` | Indicator values, events and claims as known on a given date |
 | `add_event`, `add_claim` | Adds a hand-entered event or a link a source states |
 | `set_plan`, `record_trade`, `my_plans` | The private trade-plan ledger |
@@ -233,12 +234,20 @@ uv run onto-mcp --web-only                 # the site at http://127.0.0.1:8101
 
 `flow-sync --no-llm` loads the indicators without an API key. Add companies after the first `flow-sync`, since a 10-K exposure is stored only if its indicator exists.
 
-To keep it current, run the three sync jobs once a day:
+To follow companies day by day, put them on the watch list. `onto refresh` then fetches new filings and insider trades for each of them, and reads a 10-K only when a new one appears. At most 20 companies are watched at once.
+
+```sh
+uv run onto watch add KLAC --note "equipment"   # also: watch remove KLAC, watch list
+uv run onto refresh
+```
+
+To keep it current, run the sync jobs once a day:
 
 ```cron
 40 6 * * * cd ~/wook-ontology && ~/.local/bin/uv run onto flow-sync >> flow-sync.log 2>&1
 50 6 * * * cd ~/wook-ontology && ~/.local/bin/uv run onto news-sync >> news-sync.log 2>&1
 55 6 * * * cd ~/wook-ontology && ~/.local/bin/uv run onto story-sync >> story-sync.log 2>&1
+20 7 * * * cd ~/wook-ontology && ~/.local/bin/uv run onto refresh >> refresh.log 2>&1
 ```
 
 ### Connecting Claude

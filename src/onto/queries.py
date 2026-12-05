@@ -90,3 +90,56 @@ def relations(conn, ticker: str) -> list[dict]:
     return [
         {**{k: r[k] for k in keys}, "source_url": archive_url(r["cik"], r["accession"], r["document"])} for r in rows
     ]
+
+
+def watchlist(conn) -> list[dict]:
+    """켜진 관심 종목, 티커 순. 행: {"ticker", "name", "added", "note", "last_filed"(받아 둔 마지막 공시 날짜, 없으면 None)}"""
+    return conn.execute(
+        """
+        SELECT c.ticker, c.name, w.added, w.note, max(f.filed) AS last_filed
+        FROM watch w
+        JOIN company c ON c.cik = w.cik
+        LEFT JOIN filing_company fc ON fc.cik = c.cik
+        LEFT JOIN filing f ON f.accession = fc.accession
+        WHERE w.active
+        GROUP BY c.cik, w.cik
+        ORDER BY c.ticker
+        """
+    ).fetchall()
+
+
+def whats_new(conn, since: date) -> dict:
+    """켜진 관심 종목에 since 이후 제출된 것, 최신 먼저.
+    {"filings": [{"ticker", "filed", "form", "items", "url"}] (Form 4 빼고),
+     "trades": [{"ticker", "filed", "traded", "owner_name", "title", "code", "shares", "price", "plan_10b5_1", "url"}]}"""
+    rows = conn.execute(
+        """
+        SELECT c.cik, c.ticker, f.accession, f.document, f.filed, f.form, f.items
+        FROM watch w
+        JOIN company c ON c.cik = w.cik
+        JOIN filing_company fc ON fc.cik = c.cik
+        JOIN filing f ON f.accession = fc.accession
+        WHERE w.active AND f.filed >= %s
+        ORDER BY f.filed DESC, c.ticker, f.accession DESC
+        """,
+        (since,),
+    ).fetchall()
+    url = {r["accession"]: archive_url(r["cik"], r["accession"], r["document"]) for r in rows}
+    by = {r["accession"]: r for r in rows}
+    trades = conn.execute(
+        "SELECT * FROM insider_trade WHERE accession = ANY(%s) ORDER BY traded DESC, accession DESC, seq",
+        ([a for a, r in by.items() if r["form"] == "4"],),
+    ).fetchall()
+    keys = ("traded", "owner_name", "title", "code", "shares", "price", "plan_10b5_1")
+    return {
+        "filings": [
+            {"ticker": r["ticker"], "filed": r["filed"], "form": r["form"], "items": r["items"], "url": url[r["accession"]]}
+            for r in rows
+            if r["form"] != "4"
+        ],
+        "trades": [
+            {"ticker": by[t["accession"]]["ticker"], "filed": by[t["accession"]]["filed"], **{k: t[k] for k in keys},
+             "url": url[t["accession"]]}
+            for t in trades
+        ],
+    }

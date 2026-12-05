@@ -1,14 +1,17 @@
-"""회사 하나를 그래프에 넣기."""
+"""회사 하나를 그래프에 넣기, 관심 종목을 매일 채우기."""
 
 import json
 import re
-from datetime import date
+from collections import Counter
+from datetime import date, timedelta
 
 from onto.extract import EXPOSURE_TARGETS, extract_customers, extract_exposures, html_to_text
 from onto.parse import parse_form4, parse_submissions
 from onto.sec import TICKERS_URL, submissions_url
 
 # 회사 이름 맞추기: 10-K의 'Company Limited'와 SEC 목록의 'CO LTD'를 같게 본다
+MAX_WATCH = 20  # 켜진 관심 종목 수(12-05 사용자 결정)
+FORM4_DAYS = 90  # refresh가 거슬러 받는 Form 4 기간
 _SUFFIX = {"COMPANY": "CO", "LIMITED": "LTD", "CORPORATION": "CORP", "INCORPORATED": "INC"}
 
 
@@ -157,3 +160,75 @@ def add_company(conn, ticker: str, fetch, llm, since: date) -> dict:
 
     conn.commit()
     return {"inserted": n, "rejected": rejected}
+
+
+def watch_add(conn, ticker: str, fetch, today: date, note: str | None = None) -> str:
+    """관심 종목에 넣는다(공시는 다음 refresh가 받는다). 'added' 새로 | 'back' 뺐던 것을 다시 켬 | 'same' 이미 있음.
+    켜진 종목이 MAX_WATCH개면 ValueError. 그래프에 없는 회사는 SEC 티커 목록에서 찾아 회사 줄만 만든다."""
+    from onto.plans import ensure_company  # plans가 이 파일을 불러 쓰므로 여기서 부른다
+
+    cik = ensure_company(conn, ticker, fetch)["cik"]
+    row = conn.execute("SELECT active FROM watch WHERE cik = %s", (cik,)).fetchone()
+    if row and row["active"]:
+        return "same"
+    if conn.execute("SELECT count(*) AS n FROM watch WHERE active").fetchone()["n"] >= MAX_WATCH:
+        raise ValueError(f"관심 종목은 {MAX_WATCH}개까지다. 하나를 빼고 넣어야 한다")
+    conn.execute(
+        "INSERT INTO watch (cik, added, note) VALUES (%s, %s, %s) "
+        "ON CONFLICT (cik) DO UPDATE SET active = true, note = coalesce(EXCLUDED.note, watch.note)",
+        (cik, today, note),
+    )
+    return "back" if row else "added"
+
+
+def watch_remove(conn, ticker: str) -> bool:
+    """수집만 멈춘다(모은 자료는 남는다). 켜져 있던 종목이면 True."""
+    return bool(
+        _run(
+            conn,
+            "UPDATE watch w SET active = false FROM company c WHERE c.cik = w.cik AND upper(c.ticker) = upper(%s) "
+            "AND w.active",
+            (ticker,),
+        )
+    )
+
+
+def refresh(conn, fetch, llm, today: date, held=()) -> dict:
+    """held(보유 종목 티커)를 관심 종목에 넣고, 켜진 관심 종목마다 add_company를 한 번씩 돌린다.
+    한 번이라도 관심 종목이었던 회사(사용자가 뺀 것 포함)는 held에 있어도 다시 넣지 않는다.
+    한 종목이 실패해도 나머지는 계속한다. SEC 티커 목록은 한 번만 받는다.
+    돌려주는 값: {"watched", "inserted": {...}, "rejected", "notes": [편입 한 줄씩], "failed": ["TICKER: 이유"]}"""
+    memo: dict[str, bytes] = {}
+
+    def once(url: str) -> bytes:
+        if url != TICKERS_URL:
+            return fetch(url)
+        if url not in memo:
+            memo[url] = fetch(url)
+        return memo[url]
+
+    notes, failed, total, rejected = [], [], Counter(), 0
+    known = {
+        r["ticker"].upper()
+        for r in conn.execute("SELECT c.ticker FROM watch w JOIN company c USING (cik) WHERE c.ticker IS NOT NULL")
+    }
+    for t in sorted({t.upper() for t in held} - known):
+        try:
+            watch_add(conn, t, once, today, note="보유(자동)")
+            conn.commit()
+            notes.append(f"{t} 보유라 넣음")
+        except ValueError as e:
+            conn.rollback()
+            notes.append(f"{t} 못 넣음: {e}")
+    rows = conn.execute(
+        "SELECT c.ticker FROM watch w JOIN company c USING (cik) WHERE w.active AND c.ticker IS NOT NULL ORDER BY 1"
+    ).fetchall()
+    for r in rows:
+        try:
+            stats = add_company(conn, r["ticker"], once, llm, today - timedelta(days=FORM4_DAYS))
+            total.update(stats["inserted"])
+            rejected += stats["rejected"]
+        except Exception as e:  # noqa: BLE001 한 종목의 어떤 실패도 나머지를 막지 않는다
+            conn.rollback()
+            failed.append(f"{r['ticker']}: {type(e).__name__}: {e}"[:200])
+    return {"watched": len(rows), "inserted": dict(total), "rejected": rejected, "notes": notes, "failed": failed}

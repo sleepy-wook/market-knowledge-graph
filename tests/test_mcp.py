@@ -8,10 +8,10 @@ import pytest
 from conftest import make_llm
 from fastmcp import Client
 
-from onto.ingest import add_company
+from onto.ingest import add_company, watch_add, watch_remove
 from onto.mcp_server import build_server
 
-TOOLS = {"find_company", "recent_filings", "insider_trades", "company_relations"}
+TOOLS = {"find_company", "recent_filings", "insider_trades", "company_relations", "watchlist", "whats_new"}
 PLAN_TOOLS = {"set_plan", "record_trade", "my_plans"}  # test_plans.py
 FLOW_TOOLS = {"flow_asof", "add_event", "add_claim"}  # test_flow.py
 
@@ -77,3 +77,17 @@ def test_relations_with_quote_and_source(server):
 def test_unknown_company_says_not_in_graph(server):
     out = call(server, "recent_filings", company="NVDA")
     assert out["company"] is None and out["filings"] == [] and "onto add" in out["note"]
+
+
+def test_whats_new_is_only_the_watched_since_that_day(server, db, fake_fetch):
+    assert call(server, "watchlist")["watch"] == [] and call(server, "whats_new", since="2026-11-01")["filings"] == []
+    watch_add(db, "KLAC", fake_fetch, date(2026, 11, 20))
+    db.commit()
+    assert [(w["ticker"], w["added"]) for w in call(server, "watchlist")["watch"]] == [("KLAC", "2026-11-20")]
+    out = call(server, "whats_new", since="2026-11-01")
+    assert all(f["ticker"] == "KLAC" and f["filed"] >= "2026-11-01" and f["form"] != "4" for f in out["filings"])
+    assert ("2026-11-06", "8-K") in {(f["filed"], f["form"]) for f in out["filings"]}
+    assert len(out["trades"]) == 9 and out["trades"][0]["url"].endswith("/000119312526458307/ownership.xml")
+    watch_remove(db, "KLAC")
+    db.commit()
+    assert call(server, "whats_new", since="2026-11-01") == {"filings": [], "trades": []}

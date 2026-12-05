@@ -1,4 +1,4 @@
-"""MCP 서버: 폰 Claude 앱이 부르는 도구(회사 읽기 4개 + 매매 계획 3개 + 원인 사슬 3개)와 로그인 없는 공개 화면(/ · /plans · /market).
+"""MCP 서버: 폰 Claude 앱이 부르는 도구(회사 읽기 4개 + 관심 종목 2개 + 매매 계획 3개 + 원인 사슬 3개)와 로그인 없는 공개 화면(/ · /plans · /market).
 
   claude.ai ──https──▶ (Cloudflare 터널) ──▶ 127.0.0.1:8101 (이 프로세스) ──▶ Postgres
 
@@ -103,6 +103,20 @@ def build_server(dsn: str, fetch=None, web: bool = True, **kwargs) -> FastMCP:
             c, note = lookup(conn, company)
             rows = queries.relations(conn, c["ticker"]) if c and c["ticker"] else []
         return _plain({"company": c, "relations": rows, "note": note})
+
+    @mcp.tool
+    def watchlist() -> dict:
+        """관심 종목(매일 아침 공시를 받는 회사들). added 넣은 날, note 메모, last_filed 받아 둔 마지막 공시 날짜.
+        넣고 빼기는 서버에서 `onto watch add/remove <TICKER>`로 한다(이 도구는 읽기만)."""
+        with connect(dsn) as conn:
+            return _plain({"watch": queries.watchlist(conn)})
+
+    @mcp.tool
+    def whats_new(since: str | None = None) -> dict:
+        """관심 종목에 since('YYYY-MM-DD', 기본 3일 전) 이후 제출된 공시(filings)와 임원 매매(trades, Form 4), 최신 먼저.
+        "간밤에 뭐 들어왔어?"에는 이 도구를 쓸 것. 8-K의 items와 거래 code의 뜻은 recent_filings · insider_trades 설명과 같다."""
+        with connect(dsn) as conn:
+            return _plain(queries.whats_new(conn, _since(since, 3)))
 
     def write(company: str, work) -> dict:
         """회사를 찾아(없으면 회사 줄만 만들어) work(conn, cik)를 한 묶음으로 실행. 거절은 ok=False와 이유로."""

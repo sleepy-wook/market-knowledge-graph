@@ -1,4 +1,4 @@
-"""명령줄: onto add KLAC [--since 2026-09-01] · onto flow-sync(지표 · 연준 성명 · 주장) · onto news-sync(바깥 사건) · onto story-sync(이야기 노드) · onto sync-kis(선택 부품: KIS 자동 기록)."""
+"""명령줄: onto add KLAC [--since 2026-09-01] · onto watch add|remove|list(관심 종목) · onto refresh(관심 종목 전부 받기) · onto flow-sync(지표 · 연준 성명 · 주장) · onto news-sync(바깥 사건) · onto story-sync(이야기 노드) · onto sync-kis(선택 부품: KIS 자동 기록)."""
 
 import argparse
 import os
@@ -42,6 +42,11 @@ def main(argv: list[str] | None = None) -> None:
     a = sub.add_parser("add", help="회사 하나를 넣는다")
     a.add_argument("ticker")
     a.add_argument("--since", type=date.fromisoformat, default=date.today() - timedelta(days=90))
+    wa = sub.add_parser("watch", help="관심 종목: add TICKER [--note 메모] · remove TICKER · list")
+    wa.add_argument("action", choices=("add", "remove", "list"))
+    wa.add_argument("ticker", nargs="?")
+    wa.add_argument("--note")
+    sub.add_parser("refresh", help="관심 종목 전부의 새 공시 · 임원 매매를 받는다(KIS 키가 있으면 보유 종목도 관심 종목에 넣는다)")
     k = sub.add_parser("sync-kis", help="KIS 잔고 · 체결로 매매 계획의 샀다 · 팔았다를 적는다(KIS 키가 있을 때만)")
     k.add_argument("--dry-run", action="store_true", help="무엇을 적을지만 보여 주고 DB는 그대로 둔다")
     f = sub.add_parser("flow-sync", help="원인 사슬: 지표 값 · 물가 발표 · 연준 성명을 받고 성명에서 주장을 뽑는다")
@@ -126,9 +131,50 @@ def main(argv: list[str] | None = None) -> None:
             )
         print(f"{date.today()} story-sync: {stats}")
         return
+    if args.cmd == "watch":
+        from onto import ingest, queries
+
+        if args.action != "list" and not args.ticker:
+            raise SystemExit("티커가 필요하다: onto watch add KLAC")
+        need = ("ONTO_DSN", "SEC_USER_AGENT") if args.action == "add" else ("ONTO_DSN",)
+        if missing := [k for k in need if not os.environ.get(k)]:
+            raise SystemExit(f"{', '.join(missing)}가 없다(.env). 값은 출력하지 않는다")
+        try:
+            with connect(os.environ["ONTO_DSN"]) as conn:
+                apply_schema(conn)
+                if args.action == "add":
+                    fetch = SecClient(os.environ["SEC_USER_AGENT"])
+                    print(args.ticker.upper(), ingest.watch_add(conn, args.ticker, fetch, date.today(), args.note))
+                elif args.action == "remove":
+                    print(args.ticker.upper(), "뺌" if ingest.watch_remove(conn, args.ticker) else "관심 종목이 아님")
+                for r in queries.watchlist(conn):
+                    print(f"  {r['ticker']:<6} {r['added']}  마지막 공시 {r['last_filed'] or '없음'}  {r['note'] or ''}")
+        except ValueError as e:
+            raise SystemExit(str(e)) from None
+        return
     for k in ("SEC_USER_AGENT", "ANTHROPIC_API_KEY", "ONTO_DSN"):
         if not os.environ.get(k):
             raise SystemExit(f"{k}가 없다(.env). 값은 출력하지 않는다")
+    if args.cmd == "refresh":
+        from onto import ingest
+
+        held, kis_note = [], None
+        if os.environ.get("ONTO_KIS_ENV") or os.environ.get("KIS_APP_KEY"):
+            from onto.kis import KisClient
+
+            try:
+                held = list(KisClient.from_env().holdings())
+            except Exception as e:  # noqa: BLE001 KIS가 안 돼도 공시는 받는다
+                kis_note = f"KIS 잔고를 못 읽음({type(e).__name__}) → 보유 종목 편입은 건너뜀"
+        with connect(os.environ["ONTO_DSN"]) as conn:
+            apply_schema(conn)
+            stats = ingest.refresh(conn, SecClient(os.environ["SEC_USER_AGENT"]), claude_llm(), date.today(), held)
+        if kis_note:
+            stats["notes"].append(kis_note)
+        print(f"{date.today()} refresh: {stats}")
+        if stats["failed"]:
+            raise SystemExit(1)
+        return
     with connect(os.environ["ONTO_DSN"]) as conn:
         apply_schema(conn)
         stats = add_company(
