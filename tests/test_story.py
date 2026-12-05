@@ -63,6 +63,7 @@ def test_2_only_words_that_really_spike_across_outlets_become_stories(db):
         + titles("November", 15)  # 달 이름
         + titles("Jackdaw", 9)  # 10건이 안 됨
         + titles("Sofi", 15, ["cnbc.com", "bbc.com"])  # 매체 두 곳뿐
+        + titles("Caine", 15, ["bbc.com", "theguardian.com", "cnn.com", "nytimes.com", "cnbc.com"])  # 제목의 80%가 종합 매체
         + titles("Markets", 6),  # 평소 6건 → 12건: 2.5배가 안 됨
     })  # fmt: skip
     n = story.sync(db, feed, fake_llm(), day(7), since=D0)
@@ -119,6 +120,16 @@ def test_5_a_new_spike_opens_a_new_story_when_the_model_says_different(db):
     assert [s["id"] for s in story.read(db, day(9))] == [new["id"]]
 
 
+def test_5_a_new_spike_is_shown_by_what_most_of_todays_titles_say(db):
+    """로드스터 이야기의 tesla가 다시 튄 날 제목 30건 중 28건이 합병이다. 옛 낱말(roadster)이 든 두 건을 앞세우지 않는다."""
+    feed = Feed({6: titles("Tesla Roadster", 15), 9: titles("Tesla Roadster", 2) + titles("Tesla Spacex Merger", 28)})
+    llm = fake_llm(False)
+    assert story.sync(db, feed, llm, day(10), since=D0)["stories"] == 2
+    a, b = llm.asked[0].split("Group B:")
+    assert "Roadster" in a and "Roadster" not in b and b.count("Tesla Spacex Merger") == 3
+    assert "spacex merger" in stories(db)[1]["terms"] and "roadster" not in stories(db)[1]["terms"]
+
+
 def test_4_a_cluster_that_is_not_one_event_is_dropped_by_the_judge(db):
     feed = Feed({6: titles("Coreweave", 15) + titles("Play", 15)})
     asked = []
@@ -154,7 +165,16 @@ def test_5_a_cluster_sharing_a_word_opens_its_own_story_when_the_model_says_diff
     assert [(s["lead"], s["closed"]) for s in stories(db)] == [("anthropic ipo", None), ("anthropic debut", None)]
 
 
-def test_6_7_a_story_exists_only_between_its_first_day_and_thirty_quiet_days(db):
+def test_5_a_cluster_whose_titles_carry_a_storys_words_is_asked_too(db):
+    """전날 'midterm elections' 이야기, 오늘 'democrats sweep' 묶음: 낱말은 안 겹치지만 제목마다 midterm elections가 있다."""
+    feed = Feed({6: titles("Midterm Elections", 15), 7: titles("Democrats Sweep in Midterm Elections", 15)})
+    llm = fake_llm(True)
+    n = story.sync(db, feed, llm, day(8), since=D0)
+    assert (n["stories"], n["lines"], n["asked"]) == (1, 1, 1)
+    assert {"midterm elections", "democrats sweep"} <= set(stories(db)[0]["terms"])
+
+
+def test_6_7_a_story_exists_only_between_its_first_day_and_thirty_days_after_its_last_line(db):
     feed = Feed({6: titles("Coreweave", 15), 7: titles("Coreweave", 20), 8: titles("Coreweave", 6)})
     llm = fake_llm()
     story.sync(db, feed, llm, day(9), since=D0)
@@ -172,8 +192,8 @@ def test_6_7_a_story_exists_only_between_its_first_day_and_thirty_quiet_days(db)
     assert (at7["n"], at7["size"], at7["base"]) == (20, 4.0, 4)  # 크기 = 20 ÷ (4 + 1)
     assert (at8["n"], at8["size"]) == (6, 1.2) and at7["label"] == at8["label"] == at7["lines"][0]["title"]
     assert at7["source"] == "GDELT" and at7["lines"][0]["url"].startswith("https://") and at7["spark"][-1][1] == 20
-    # 마지막으로 평소의 1.5배 이상이던 날은 07(20건). 08의 6건은 1.5 × 5 = 7.5에 못 미친다
-    assert node(day(7) + timedelta(days=29)) is not None and node(day(7) + timedelta(days=30)) is None
+    # 마지막 줄은 06(생긴 날). 07의 20건은 높지만 다시 튄 것(직전 3일 최대의 1.5배)이 아니라 줄이 없다
+    assert node(day(6) + timedelta(days=29)) is not None and node(day(6) + timedelta(days=30)) is None
 
 
 def test_6_a_faded_story_stays_gone_when_its_word_spikes_again(db):

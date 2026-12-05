@@ -3,12 +3,16 @@
   받기    GDELT 기사 목록(GAL) 하루치에서 영어 · 경제 매체(OUTLETS) 제목만. 본문은 받지도 저장하지도 않는다(제목 한 줄 + 링크)
   세기    제목의 한 낱말 · 두 낱말 묶음마다 그날 몇 건인지. 5건 이상만 term_day에 적는다
   찾기    10건 이상 · 직전 9일 최대의 2.5배 · 매체 3곳 이상 · 한 매체가 절반 이하인 낱말. 낱말 · 회사 목록은 없다(회사 이름도 낱말이다)
-  묶기    같은 제목을 30% 이상 공유하는 낱말은 한 묶음. 제목이 조금 겹치는 두 묶음은 AI에게 같은 이야기인지 묻는다
+  묶기    같은 제목을 30% 이상 공유하는 낱말은 한 묶음. 제목이 조금 겹치는 두 묶음은 AI에게 같은 이야기인지 묻는다.
+          제목의 절반 넘게가 종합 매체(GENERAL) 것인 묶음은 버린다(배우 별세 · 다른 나라 선거: 경제 매체는 거의 다루지 않은 일).
+          매체 수로는 못 거른다(michael 같은 낱말은 경제 매체의 다른 기사에도 있다). 2026-12-05에 25일치로 견줌
   거르기  묶음의 제목들이 한 사건이 아니면(play · earnings처럼 낱말만 같은 무관한 기사) 버린다. judge에게 묻는다
   이어 가기  살아 있는 이야기의 대표 낱말이 다시 튀면 AI에게 후속인지 묻고, 예면 한 줄을 붙인다. 아니오면 옛 이야기를 닫고 새 이야기를 연다.
-          새 묶음이 살아 있는 이야기와 낱말 조각을 공유할 때도(anthropic ipo 와 anthropic · ipo) 후속인지 묻고, 예면 그 이야기에 붙인다
+          새 묶음이 살아 있는 이야기와 낱말 조각을 공유하거나(anthropic ipo 와 anthropic · ipo) 묶음 제목의 30% 이상에 그 이야기의
+          낱말이 있을 때도(전날 midterm elections 이야기와 오늘 democrats 묶음) 후속인지 묻고, 예면 그 이야기에 붙인다
   이야기  남은 묶음은 새 이야기(하루 MAX_NEW개, 제목 많은 순). 생기기 전의 평소(base)를 고정해 둔다
-  사라짐  대표 낱말이 고정된 평소의 KEEP배 아래로 FADE_DAYS일 이어지면 그래프에서 빠진다(DB에는 남는다)
+  사라짐  마지막 줄이 붙은 날부터 FADE_DAYS일이 지나면 그래프에서 빠진다(DB에는 남는다). 낱말 건수로 재면 concerns처럼
+          늘 흔한 낱말을 대표로 둔 이야기가 사라지지 않는다
 
 AI가 하는 일은 셋: 두 제목 묶음이 같은 이야기(의 후속)인지 예/아니오, 제목들이 한 사건인지 예/아니오, 제목들을 우리말 한 줄로 옮기기.
 무엇이 중요한지 · 크기는 건수가 정한다. 한 줄은 llm(Haiku), 예/아니오 두 가지는 judge(Sonnet)가 한다.
@@ -38,10 +42,11 @@ MIN_N = 10  # 후보가 되는 최소 건수
 SPIKE, ATTACH = 2.5, 2.0  # 직전 BASE_DAYS일 최대 대비: 이야기를 여는 배수, 묶음에 붙는 배수
 BASE_DAYS, MIN_BASE_DAYS = 9, 5  # 평소를 재는 날 수, 이만큼 쌓이기 전에는 세기만 한다
 MIN_OUTLETS, MAX_SHARE = 3, 0.5  # 매체 수, 한 매체가 차지해도 되는 몫(틀 문구를 거른다)
+MAX_GENERAL = 0.5  # 묶음의 제목 중 종합 매체 것이 차지해도 되는 몫
 OVERLAP = 0.3  # 두 낱말이 이만큼 같은 제목에 나오면 한 묶음
 MAX_NEW, MAX_ASK = 5, 10  # 하루에 새로 여는 이야기 수, 묶음끼리 같은지 AI에게 묻는 횟수
 RESPIKE, RESPIKE_DAYS = 1.5, 3  # 살아 있는 이야기가 다시 튄 날: 직전 3일 최대의 1.5배
-KEEP, FADE_DAYS = 1.5, 30  # 고정된 평소의 이 배수 아래로 이만큼(날) 이어지면 사라진다
+KEEP, FADE_DAYS = 1.5, 30  # 다시 튀었다고 보려면 고정된 평소의 이 배수 이상, 마지막 줄에서 이만큼(날) 지나면 사라진다
 LOWER = 0.2  # 제목에서 소문자로 이만큼 쓰이는 낱말은 회사 이름으로 보지 않는다(apple · target 같은 보통 낱말)
 
 
@@ -56,6 +61,7 @@ OUTLETS = _set(
     "thestreet.com morningstar.com economist.com nikkei.com asia.nikkei.com qz.com cnn.com bbc.com bbc.co.uk "
     "theguardian.com washingtonpost.com investinglive.com zerohedge.com datacenterdynamics.com"
 )
+GENERAL = _set("nytimes.com apnews.com cnn.com bbc.com bbc.co.uk theguardian.com washingtonpost.com axios.com")  # 종합 매체
 STOP = _set(
     "the a an and or of to in on for with at by from as is are was be it its this that these those his her their our "
     "your my i you he she we they will would could should can may has have had not no but if than then so up out over "
@@ -234,10 +240,10 @@ def clusters(day: dict, base: dict[str, int]) -> list[dict]:
     out = []
     for members in found.values():
         hot = [t for t in members if ratio[t] >= SPIKE]
-        if hot:
+        titles = set().union(*(at[t] for t in members))
+        if hot and sum(day["titles"][i][0] in GENERAL for i in titles) / len(titles) <= MAX_GENERAL:
             members.sort(key=lambda t: (-len(at[t]), t))
-            out.append({"terms": members, "lead": max(hot, key=lambda t: (len(at[t]), t)),
-                        "titles": set().union(*(at[t] for t in members))})  # fmt: skip
+            out.append({"terms": members, "lead": max(hot, key=lambda t: (len(at[t]), t)), "titles": titles})
     return sorted(out, key=lambda c: (-len(c["titles"]), c["lead"]))
 
 
@@ -279,13 +285,12 @@ def _line(llm, when: date, heads: list[tuple[str, str, str]]) -> str | None:
 
 
 def alive(conn, asof: date) -> list[dict]:
-    """asof에 살아 있는 이야기: 대표 낱말이 고정된 평소의 KEEP배 이상이던 마지막 날(hot)에서 FADE_DAYS일이 안 지난 것.
-    story의 칸 + hot. 생긴 날은 언제나 그런 날이다. 닫힌 이야기(같은 낱말의 다른 일이 시작됨)는 닫힌 날부터 빠진다."""
+    """asof에 살아 있는 이야기: 마지막 줄이 붙은 날(hot)에서 FADE_DAYS일이 안 지난 것. story의 칸 + hot.
+    닫힌 이야기(같은 낱말의 다른 일이 시작됨)는 닫힌 날부터 빠진다."""
     return conn.execute(
-        "SELECT s.*, greatest(s.opened, coalesce(max(t.day), s.opened)) AS hot FROM story s "
-        "LEFT JOIN term_day t ON t.term = s.lead AND t.day > s.opened AND t.day <= %s AND t.n >= %s * (s.base + 1) "
-        "WHERE s.opened <= %s AND (s.closed IS NULL OR s.closed > %s) GROUP BY s.id HAVING greatest(s.opened, coalesce(max(t.day), s.opened)) > %s ORDER BY s.id",
-        (asof, KEEP, asof, asof, asof - timedelta(days=FADE_DAYS)),
+        "SELECT s.*, max(l.day) AS hot FROM story s JOIN story_line l ON l.story_id = s.id AND l.day <= %s "
+        "WHERE s.opened <= %s AND (s.closed IS NULL OR s.closed > %s) GROUP BY s.id HAVING max(l.day) > %s ORDER BY s.id",
+        (asof, asof, asof, asof - timedelta(days=FADE_DAYS)),
     ).fetchall()
 
 
@@ -354,7 +359,10 @@ def _one_day(conn, when: date, rows: list, llm, judge, names: dict | None, n: di
         lead, here = s["lead"], len(at.get(s["lead"], ()))
         recent = _past(conn, before[:RESPIKE_DAYS], [lead])[lead]
         if here >= MIN_N and here >= KEEP * (s["base"] + 1) and here >= RESPIKE * recent:
-            terms = [t for t in s["terms"] if t in at]
+            # 오늘 그 낱말의 제목에 가장 많이 함께 나온 낱말로 대표 제목을 고른다. 옛 이야기의 낱말로 고르면 옛 일의 남은 기사가
+            # 앞에 와서 다른 일도 같다고 답한다(테슬라: roadster로 고르니 45건 중 두 건뿐인 로드스터 기사가 맨 위, 나머지는 합병)
+            share = {t: len(w & at[lead]) for t, w in at.items() if t != lead and len(w) >= MIN_N}
+            terms = [lead] + sorted((t for t in share if share[t] >= OVERLAP * here), key=lambda t: (-share[t], t))[:4]
             was, old = last_of(s["id"])
             same, p = _same(judge, was, when, old, heads(terms, at[lead]))
             asked += 1
@@ -363,7 +371,7 @@ def _one_day(conn, when: date, rows: list, llm, judge, names: dict | None, n: di
             else:  # 같은 낱말의 다른 일: 옛 이야기를 닫고 그 낱말로 새 이야기를 연다(평소는 옛 이야기의 것 그대로)
                 conn.execute("UPDATE story SET closed = %s WHERE id = %s", (when, s["id"]))
                 n["stories"] += open_story(lead, terms, at[lead], s["base"])
-                held |= set(s["terms"])
+                held |= set(s["terms"]) | set(terms)
                 continue
         held |= set(s["terms"])
         living.append(s)
@@ -376,13 +384,18 @@ def _one_day(conn, when: date, rows: list, llm, judge, names: dict | None, n: di
         else:
             n["dropped"] += 1
 
-    # 낱말 조각을 공유하는 살아 있는 이야기가 있으면 그 후속인지 묻는다(anthropic ipo 이야기와 anthropic · ipo · debut 묶음)
+    # 살아 있는 이야기와 닿는 묶음은 그 후속인지 묻는다: 낱말 조각을 공유하거나(anthropic ipo 이야기와 anthropic · ipo · debut 묶음),
+    # 묶음 제목의 OVERLAP 이상에 그 이야기의 낱말이 있다(이야기의 낱말은 다음 날 평소가 올라 다시 튀지 않으므로 묶음에는 없다)
     def words(terms: list[str]) -> set[str]:
         return set(" ".join(terms).split())
 
+    def touch(c: dict, s: dict) -> tuple[float, int]:
+        hit = len(c["titles"] & set().union(*(at.get(t, set()) for t in s["terms"]))) / len(c["titles"])
+        return (hit if hit >= OVERLAP else 0.0, len(words(c["terms"]) & words(s["terms"])))
+
     for c in found[:]:
-        near = sorted(living, key=lambda s: -len(words(c["terms"]) & words(s["terms"])))[:2]
-        for s in [s for s in near if words(c["terms"]) & words(s["terms"])]:
+        near = sorted(living, key=lambda s: touch(c, s), reverse=True)[:2]
+        for s in [s for s in near if any(touch(c, s))]:
             if asked >= MAX_ASK:
                 break
             was, old = last_of(s["id"])
