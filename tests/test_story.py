@@ -104,7 +104,13 @@ def test_5_a_new_spike_adds_a_line_when_the_model_says_same_story(db):
     feed, llm = continuing(True)
     story.sync(db, feed, llm, day(9), since=D0)  # 06 생김, 07 · 08은 높지만 다시 튀지 않음
     assert len(llm.lines) == 1 and llm.asked == []  # 튀지 않은 날에는 AI를 부르지 않는다
-    assert story.sync(db, feed, llm, day(10), since=D0) == {"days": 1, "stories": 0, "lines": 1, "asked": 1, "dropped": 0}
+    assert story.sync(db, feed, llm, day(10), since=D0) == {
+        "days": 1,
+        "stories": 0,
+        "lines": 1,
+        "asked": 1,
+        "dropped": 0,
+    }
     assert len(stories(db)) == 1
     lines = db.execute("SELECT day, n, p FROM story_line ORDER BY day").fetchall()
     assert [(r["day"], r["n"], r["p"] and float(r["p"])) for r in lines] == [(day(6), 15, None), (day(9), 30, 0.97)]
@@ -113,7 +119,13 @@ def test_5_a_new_spike_adds_a_line_when_the_model_says_same_story(db):
 
 def test_5_a_new_spike_opens_a_new_story_when_the_model_says_different(db):
     feed, llm = continuing(False)
-    assert story.sync(db, feed, llm, day(10), since=D0) == {"days": 10, "stories": 2, "lines": 0, "asked": 1, "dropped": 0}
+    assert story.sync(db, feed, llm, day(10), since=D0) == {
+        "days": 10,
+        "stories": 2,
+        "lines": 0,
+        "asked": 1,
+        "dropped": 0,
+    }
     old, new = stories(db)
     assert (old["closed"], new["opened"], new["closed"], new["base"]) == (day(9), day(9), None, old["base"])
     assert [s["id"] for s in story.read(db, day(8))] == [old["id"]]  # 그 전날로 보면 옛 이야기
@@ -136,10 +148,17 @@ def test_4_a_cluster_that_is_not_one_event_is_dropped_by_the_judge(db):
 
     def judge(prompt: str) -> str:
         asked.append(prompt)
-        return "It is hard to say." if len(asked) == 1 else json.dumps({"one": "Coreweave" in prompt})  # 글로 답하면 다시 묻는다
+        return (
+            "It is hard to say." if len(asked) == 1 else json.dumps({"one": "Coreweave" in prompt})
+        )  # 글로 답하면 다시 묻는다
 
     n = story.sync(db, feed, fake_llm(), day(7), since=D0, judge=judge)
     assert (n["stories"], n["dropped"], len(asked)) == (1, 1, 3) and [s["lead"] for s in stories(db)] == ["coreweave"]
+
+
+def test_an_answer_with_reasoning_or_two_json_objects_is_read_by_its_last_one():
+    answer = 'Two of {five} fit. {"one": false}  {"one": true, "p": 0.7}'
+    assert story._ask(lambda prompt: answer, "") == {"one": True, "p": 0.7}
 
 
 def sharing_a_word(same: bool):
@@ -156,7 +175,10 @@ def test_5_a_cluster_sharing_a_word_with_a_story_joins_it_when_the_model_says_so
     assert (n["stories"], n["lines"], n["asked"]) == (1, 1, 1)
     (only,) = stories(db)
     assert only["lead"] == "anthropic ipo" and only["terms"] == ["anthropic ipo", "anthropic debut"]
-    assert "Anthropic Ipo x" in llm.asked[0].split("Group B:")[0] and "Anthropic Debut x" in llm.asked[0].split("Group B:")[1]
+    assert (
+        "Anthropic Ipo x" in llm.asked[0].split("Group B:")[0]
+        and "Anthropic Debut x" in llm.asked[0].split("Group B:")[1]
+    )
 
 
 def test_5_a_cluster_sharing_a_word_opens_its_own_story_when_the_model_says_different(db):
@@ -202,8 +224,12 @@ def test_6_a_faded_story_stays_gone_when_its_word_spikes_again(db):
     assert story.sync(db, feed, fake_llm(), day(49), since=D0)["stories"] == 2
     old, new = stories(db)
     assert (old["opened"], new["opened"]) == (day(6), day(46)) and old["closed"] is not None and new["closed"] is None
-    assert [s["id"] for s in story.read(db, day(48))] == [new["id"]] and [s["id"] for s in story.read(db, day(20))] == [old["id"]]
-    assert db.execute("SELECT count(*) AS n FROM story_line WHERE story_id = %s", (new["id"],)).fetchone()["n"] == 2  # 48일의 다시 튐
+    assert [s["id"] for s in story.read(db, day(48))] == [new["id"]] and [s["id"] for s in story.read(db, day(20))] == [
+        old["id"]
+    ]
+    assert (
+        db.execute("SELECT count(*) AS n FROM story_line WHERE story_id = %s", (new["id"],)).fetchone()["n"] == 2
+    )  # 48일의 다시 튐
 
 
 def test_8_a_word_that_is_a_listed_company_tags_the_story(db):

@@ -30,8 +30,6 @@ from datetime import date, datetime, timedelta
 
 import requests
 
-from onto.extract import _json
-
 START = date(2026, 9, 1)
 SOURCE, SOURCE_URL = "GDELT", "https://www.gdeltproject.org/"
 GAL = "https://data.gdeltproject.org/gdeltv3/gal/{stamp}.gal.json.gz"
@@ -259,11 +257,25 @@ def _headlines(day: dict, terms: list[str], titles: set[int], k: int = 5) -> lis
 
 
 def _ask(llm, prompt: str) -> dict:
-    """JSON 답을 읽는다. 글로 답하면(Sonnet이 100번에 한 번쯤) 한 번 더 묻는다."""
+    """JSON 답을 읽는다. 풀이를 쓰고 답하거나 JSON을 두 개 주기도 해서(2026-11-23치에서 멈춤) 마지막 JSON 하나를 읽는다.
+    JSON이 없으면(글로만 답하면) 한 번 더 묻는다."""
+
+    def last(answer: str) -> dict:
+        found, i = None, answer.find("{")
+        while i >= 0:
+            try:
+                found, end = json.JSONDecoder().raw_decode(answer, i)
+                i = answer.find("{", end)
+            except ValueError:
+                i = answer.find("{", i + 1)
+        if found is None:
+            raise ValueError("JSON이 없는 답")
+        return found
+
     try:
-        return _json(llm(prompt))
+        return last(llm(prompt))
     except ValueError:
-        return _json(llm(prompt))
+        return last(llm(prompt))
 
 
 def _same(llm, was: date, when: date, a: list[str], b: list[str]) -> tuple[bool, float]:
