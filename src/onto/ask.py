@@ -40,7 +40,9 @@ Rules:
 
 ASK = """Write one question in Korean that a curious visitor might ask about the subject below.
 The question must be answerable from a knowledge graph that holds sourced facts and quotes (not opinions or forecasts).
-Do not ask what to buy or sell, and do not ask about the future. One sentence, under 60 characters.
+The graph cannot rank, measure "how unusual" or explain on its own: it can only show what sources stated.
+So ask what sources said about the subject or what it is connected to ("links" below lists its connections),
+not how big a move was. Do not ask what to buy or sell, and do not ask about the future. One sentence, under 60 characters.
 Reply with one JSON object: {"question": "..."}
 
 Subject: """
@@ -48,8 +50,8 @@ Subject: """
 TOOLS = [
     {
         "name": "find",
-        "description": "Search the graph's nodes by text (Korean or English label, ticker, company name). "
-        "Optional type: indicator | fed | event | story | company | listed | customer | filing. Returns id, type, label, date.",
+        "description": "Search the graph's nodes by words (Korean labels; tickers; company names; English headlines of "
+        "stories). A node matching any word is returned, best match first. Optional type: indicator | fed | event | story | company | listed | customer | filing. Returns id, type, label, date.",
         "input_schema": {
             "type": "object",
             "properties": {"text": {"type": "string"}, "type": {"type": "string"}},
@@ -58,7 +60,8 @@ TOOLS = [
     },
     {
         "name": "node",
-        "description": "One node by id (from find) with its details and its links: the other end, kind "
+        "description": "One node by id (from find) with its details (an indicator's 'change' is its value minus the value "
+        "91 days earlier; a story's 'lines' are its headlines by day) and its links: the other end, kind "
         "(fed statement, article, customer, exposure from a 10-K, filing, story), the day stated, the quoted sentence, "
         "the source and its url.",
         "input_schema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
@@ -77,7 +80,9 @@ TOOLS = [
 
 
 def subjects(g: dict) -> list[dict]:
-    """그날 그래프에서 소재를 숫자로 고른다(없는 종류는 건너뛴다). 행: {"id", "type", "label", "why"}"""
+    """그날 그래프에서 소재를 숫자로 고른다(없는 종류는 건너뛴다). 행: {"id", "type", "label", "why", "links"}
+    links: 그 점에 이어진 선의 종류와 반대쪽 이름(질문을 쓸 때 무엇을 물을 수 있는지 알려 준다)."""
+    label = {n["id"]: n["label"] for n in g["nodes"]}
     by = {}
     for n in g["nodes"]:
         by.setdefault(n["type"], []).append(n)
@@ -90,7 +95,13 @@ def subjects(g: dict) -> list[dict]:
     for kind, key, why in picks:
         if by.get(kind):
             n = max(by[kind], key=key)
-            out.append({"id": n["id"], "type": kind, "label": n["label"], "why": why})
+            ends = [
+                (x["kind"], x["to"] if x["from"] == n["id"] else x["from"])
+                for x in g.get("links", [])
+                if n["id"] in (x["from"], x["to"])
+            ]
+            links = [f"{k}: {label.get(o, o)}" for k, o in ends[:8]]
+            out.append({"id": n["id"], "type": kind, "label": n["label"], "why": why, "links": links})
     return out
 
 
@@ -108,16 +119,21 @@ def make_tools(conn, g: dict, today: date) -> dict:
     """도구 이름 -> 함수(입력 dict) -> 돌려줄 값. 모두 읽기만 한다."""
     nodes = {n["id"]: n for n in g["nodes"]}
 
+    def words_of(n: dict) -> str:
+        """찾을 때 보는 글: 이름표 · 회사 이름 · id · 이야기의 티커와 날짜별 제목(우리말 한 줄과 영어 원제목)."""
+        lines = [x.get("title", "") + " " + x.get("headline", "") for x in n.get("lines", [])]
+        return " ".join([n["label"], n.get("name") or "", n["id"], *n.get("tickers", []), *lines]).lower()
+
     def find(a: dict) -> list[dict]:
-        q, kind = str(a.get("text", "")).lower().strip(), a.get("type")
-        hits = [
-            n
-            for n in g["nodes"]
-            if (not kind or n["type"] == kind)
-            and (q in n["label"].lower() or q in (n.get("name") or "").lower() or q in n["id"].lower())
-        ]
-        hits.sort(key=lambda n: -n["score"])
-        return [{k: n.get(k) for k in ("id", "type", "label", "date")} for n in hits[:MAX_ROWS]]
+        """낱말 가운데 하나라도 든 점을, 맞은 낱말이 많은 순 · 점수가 큰 순으로."""
+        q, kind = str(a.get("text", "")).lower().split(), a.get("type")
+        hits = []
+        for n in g["nodes"]:
+            got = sum(w in words_of(n) for w in q) if not kind or n["type"] == kind else 0
+            if got:
+                hits.append((got, n["score"], n))
+        hits.sort(key=lambda h: (-h[0], -h[1]))
+        return [{k: n.get(k) for k in ("id", "type", "label", "date")} for _, _, n in hits[:MAX_ROWS]]
 
     def node(a: dict) -> dict:
         n = nodes.get(str(a.get("id", "")))

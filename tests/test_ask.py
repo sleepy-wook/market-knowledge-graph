@@ -109,7 +109,8 @@ def test_tools_only_read_the_public_graph(loaded):
     assert [t["name"] for t in ask.TOOLS] == ["find", "node", "recent_filings"]
     g = ask._plain(ask.graph.read(loaded, TODAY, TODAY))
     tools = ask.make_tools(loaded, g, TODAY)
-    [hit] = tools["find"]({"text": "klac", "type": "company"})
+    [hit] = tools["find"]({"text": "없는낱말 klac", "type": "company"})  # 낱말 하나만 맞아도 찾는다
+    assert tools["find"]({"text": "없는낱말"}) == []
     got = tools["node"]({"id": hit["id"]})
     assert (
         got["node"]["label"] == "KLAC" and got["links"] and all(x["url"].startswith("https://") for x in got["links"])
