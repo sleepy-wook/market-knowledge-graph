@@ -347,11 +347,10 @@ def main(argv: list[str] | None = None) -> None:
         uvicorn.run(web_app(os.environ["ONTO_DSN"]), host=HOST, port=PORT)
         return
     fetch = SecClient(os.environ["SEC_USER_AGENT"]) if os.environ.get("SEC_USER_AGENT") else None
-    holdings = None
-    if os.environ.get("ONTO_KIS_ENV") or os.environ.get("KIS_APP_KEY"):  # 선택 부품: 잔고(현재가 · 평균 매입가)
-        from onto.kis import KisClient
+    from onto.kis import holdings_source
 
-        holdings = lambda: KisClient.from_env().holdings()  # 부를 때마다 읽는다(토큰은 파일에 남는다)
+    # 선택 부품: 잔고(현재가 · 평균 매입가). 허브는 onto의 .env를 dict로 읽어 같은 함수를 부른다
+    holdings = holdings_source(os.environ)
     server = build_server(
         os.environ["ONTO_DSN"], fetch=fetch, holdings=holdings, **({} if args.no_auth else _github_auth())
     )

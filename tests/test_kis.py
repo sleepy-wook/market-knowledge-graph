@@ -1,6 +1,7 @@
 """선택 부품: KIS 잔고 · 체결로 샀다 · 팔았다 자동 기록. 가짜 KIS만 쓴다(실제 호출 없음)."""
 
 import json
+import os
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
@@ -157,3 +158,17 @@ def test_client_reads_fills_across_pages_with_cached_token(tmp_path):
     ]
     assert calls[0][:3] == ("Bearer tok", "TTTS3035R", "") and calls[0][3]["CANO"] == "12345678"
     assert calls[1][2] == "N" and calls[1][3]["CTX_AREA_FK200"] == "FK"
+
+
+def test_settings_can_come_from_another_program(tmp_path, monkeypatch):
+    """허브는 onto의 .env를 dict로 읽어 넘긴다: 그 dict만으로 열리고, 프로세스 환경은 건드리지 않는다."""
+    from onto.kis import holdings_source
+
+    monkeypatch.delenv("KIS_APP_KEY", raising=False)
+    keys = tmp_path / "keys.env"
+    keys.write_text('KIS_APP_KEY=a\nKIS_APP_SECRET="b"\nKIS_ACCOUNT_NO=c\nOTHER=x\n', encoding="utf-8")
+    conf = {"ONTO_KIS_ENV": str(keys), "ONTO_KIS_TOKEN_FILE": str(tmp_path / "token.json")}
+    c = KisClient.from_env(conf)
+    assert (c.key, c.secret, c.account, c.token_file.name) == ("a", "b", "c", "token.json")
+    assert "KIS_APP_KEY" not in os.environ and "KIS_APP_KEY" not in conf
+    assert holdings_source({}) is None and callable(holdings_source(conf))

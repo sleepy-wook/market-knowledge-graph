@@ -36,17 +36,19 @@ class KisClient:
         self.key, self.secret, self.account, self.token_file, self.http = app_key, app_secret, account_no, token_file, http
 
     @classmethod
-    def from_env(cls) -> "KisClient":
-        if os.environ.get("ONTO_KIS_ENV"):  # 키를 두 군데 적지 않게: 이미 키가 든 다른 .env에서 KIS_ 줄만 읽는다
-            for line in Path(os.environ["ONTO_KIS_ENV"]).read_text(encoding="utf-8").splitlines():
+    def from_env(cls, env=None) -> "KisClient":
+        """env: 설정(기본 os.environ). 다른 프로그램(허브)이 onto의 .env를 dict로 읽어 넘길 수도 있다. env는 고치지 않는다."""
+        env = dict(os.environ if env is None else env)
+        if env.get("ONTO_KIS_ENV"):  # 키를 두 군데 적지 않게: 이미 키가 든 다른 .env에서 KIS_ 줄만 읽는다
+            for line in Path(env["ONTO_KIS_ENV"]).read_text(encoding="utf-8").splitlines():
                 k, sep, v = line.partition("=")
                 if sep and k.strip().startswith("KIS_"):
-                    os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
-        missing = [k for k in ("KIS_APP_KEY", "KIS_APP_SECRET", "KIS_ACCOUNT_NO") if not os.environ.get(k)]
+                    env.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+        missing = [k for k in ("KIS_APP_KEY", "KIS_APP_SECRET", "KIS_ACCOUNT_NO") if not env.get(k)]
         if missing:
             raise SystemExit(f"KIS 값이 없다: {', '.join(missing)}. 값은 출력하지 않는다")
-        token_file = Path(os.environ.get("ONTO_KIS_TOKEN_FILE", "kis_token.json"))
-        return cls(os.environ["KIS_APP_KEY"], os.environ["KIS_APP_SECRET"], os.environ["KIS_ACCOUNT_NO"], token_file)
+        token_file = Path(env.get("ONTO_KIS_TOKEN_FILE") or "kis_token.json")
+        return cls(env["KIS_APP_KEY"], env["KIS_APP_SECRET"], env["KIS_ACCOUNT_NO"], token_file)
 
     def _token(self) -> str:
         try:
@@ -139,6 +141,13 @@ class KisClient:
                         "ref": f"{r['ord_dt']}-{r.get('odno', '')}",
                     })
         return out
+
+
+def holdings_source(env):
+    """내 종목 점검(check_holdings)에 넘길 잔고 읽기. KIS 설정이 없으면 None. 부를 때마다 읽는다(토큰은 파일에 남는다)."""
+    if not (env.get("ONTO_KIS_ENV") or env.get("KIS_APP_KEY")):
+        return None
+    return lambda: KisClient.from_env(env).holdings()
 
 
 def _position_start(fills: list[dict], held_qty: Decimal) -> int | None:
