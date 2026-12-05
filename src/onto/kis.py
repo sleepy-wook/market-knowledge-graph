@@ -95,7 +95,7 @@ class KisClient:
         raise RuntimeError("KIS 내역이 너무 많다. 기간을 줄여야 한다")
 
     def holdings(self) -> dict[str, dict]:
-        """지금 가진 미국 종목 → {"qty": 수량, "avg": 평균 매입가}."""
+        """지금 가진 미국 종목 → {"qty": 수량, "avg": 평균 매입가, "now": 현재가(KIS가 주는 값, 없으면 0)}."""
         held = {}
         for ex in ("NASD", "NYSE", "AMEX"):  # NASD가 다른 거래소 보유분까지 주기도 한다 → 티커로 합친다
             p = {"OVRS_EXCG_CD": ex, "TR_CRCY_CD": "USD", "CTX_AREA_FK200": "", "CTX_AREA_NK200": ""}
@@ -103,7 +103,8 @@ class KisClient:
                 for r in page.get("output1", []):
                     qty = Decimal(r.get("ovrs_cblc_qty") or "0")
                     if qty > 0:
-                        held[r["ovrs_pdno"].upper()] = {"qty": qty, "avg": Decimal(r.get("pchs_avg_pric") or "0")}
+                        avg, now = Decimal(r.get("pchs_avg_pric") or "0"), Decimal(r.get("now_pric2") or "0")
+                        held[r["ovrs_pdno"].upper()] = {"qty": qty, "avg": avg, "now": now}
         return held
 
     def fills(self, start: date, end: date) -> list[dict]:

@@ -1,4 +1,4 @@
-"""MCP 서버: 폰 Claude 앱이 부르는 도구(회사 읽기 4개 + 관심 종목 2개 + 매매 계획 3개 + 원인 사슬 3개)와 로그인 없는 공개 화면(/ · /plans · /market).
+"""MCP 서버: 폰 Claude 앱이 부르는 도구(회사 읽기 4개 + 관심 종목 2개 + 매매 계획 3개 + 내 종목 점검 1개 + 원인 사슬 3개)와 로그인 없는 공개 화면(/ · /plans · /market).
 
   claude.ai ──https──▶ (Cloudflare 터널) ──▶ 127.0.0.1:8101 (이 프로세스) ──▶ Postgres
 
@@ -29,6 +29,7 @@ INSTRUCTIONS = """미국 상장사 지식 그래프(SEC 공시 원문 기반). �
 답할 때 출처 url을 함께 보여 줄 것. 숫자는 문자열로 온다(정확한 10진수). 최신 뉴스는 이 도구가 아니라 웹 검색으로.
 매매 계획(set_plan · record_trade · my_plans)은 사용자가 정한 진입 · 손절 · 익절가를 받아 적는 장부다.
 가격을 대신 정하거나 사라 · 팔아라고 권하지 말 것. 계획을 물으면 기억이 아니라 my_plans로 읽을 것.
+"내 종목 어때?" · "점검해 줘"에는 check_holdings로 사실을 모아, 사용자가 적은 이유와 가격선에 맞대어 보여 줄 것(판단은 사용자).
 원인 사슬(flow · add_event · add_claim)은 지표 · 사건과 "출처가 말한 A → B"만 담는다. 선은 출처가 그렇게 말했을 때만 잇고,
 새 개념("금리 인상 기조" 같은 것)을 점으로 만들지 말 것. 기사 본문이나 긴 인용은 넣지 않는다(제목 + 링크)."""
 WEB = Path(__file__).parent / "web"
@@ -56,9 +57,10 @@ def _since(s: str | None, days: int) -> date:
     return date.fromisoformat(s) if s else date.today() - timedelta(days=days)
 
 
-def build_server(dsn: str, fetch=None, web: bool = True, **kwargs) -> FastMCP:
+def build_server(dsn: str, fetch=None, web: bool = True, holdings=None, **kwargs) -> FastMCP:
     """fetch(url) -> bytes: 그래프에 없는 회사에 계획을 정할 때 SEC 티커 목록을 받는 데 쓴다(없으면 그 경우 거절).
-    web=False: 도구만(공개 화면 길 없음). 다른 서버에 끼워 쓸 때 그 서버 주소로 화면이 따라 나가지 않게."""
+    web=False: 도구만(공개 화면 길 없음). 다른 서버에 끼워 쓸 때 그 서버 주소로 화면이 따라 나가지 않게.
+    holdings() -> {티커: {"avg", "now", ...}}: 잔고(선택 부품 KIS). 없거나 실패하면 점검은 계획 종목만 본다."""
     mcp = FastMCP("wook-ontology", instructions=INSTRUCTIONS, **kwargs)
 
     def lookup(conn, company: str):
@@ -177,6 +179,38 @@ def build_server(dsn: str, fetch=None, web: bool = True, **kwargs) -> FastMCP:
                 return _plain({"plans": plans.list_plans(conn, status, private=True)})
         except ValueError as e:
             return {"plans": [], "error": str(e)}
+
+    @mcp.tool
+    def check_holdings(since_days: int = 30) -> dict:
+        """내 종목 점검: 살아 있는 계획 종목 + 증권사 잔고 종목마다, 기준일 뒤에 생긴 사실과 가격 위치를 모아 준다.
+        기준일: 계획이 있으면 계획을 정한 날, 없으면 since_days일 전(기본 30, 1~365로 맞춘다).
+        종목마다 plan(진입 · 손절 · 익절 · reason 산 이유), price(now 현재가 · avg 평균 매입가 · vs_avg_pct · to_stop_pct · to_target_pct),
+        filings(공시) · stories(제목에 이 회사 이름이 나온 기사 묶음) · fed(그 사이 연준 결정) ·
+        exposures(회사가 최근 10-K에서 영향받는다고 쓴 지표: quote 인용문, then 기준일 값, now 지금 값, change 변화) · last_earnings(마지막 실적 발표).
+        이렇게 답할 것:
+        1) reason이 있으면 확인할 수 있는 조건 몇 개로 나눠, 조건마다 위 사실 중 맞는 것 · 어긋나는 것을 출처 url과 함께 적고
+           "그대로" · "흔들림" · "확인할 자료 없음" 가운데 하나로 표시한다. reason이 없으면 이유 점검은 건너뛰었다고 말하고,
+           산 이유와 손절 · 익절을 적어 두면(set_plan) 다음부터 맞대어 볼 수 있다고 알린다
+        2) 가격: 손절가 · 익절가까지 몇 %, 평균 매입가보다 몇 %
+        3) 회사가 영향받는다고 쓴 지표가 기준일 뒤 움직였으면 인용문과 함께. 그 움직임이 회사에 좋은지 나쁜지는 인용문이 말할 때만
+        4) 다음에 볼 것(실적 발표 · 공시처럼 날짜가 있는 사실만). 다음 실적 발표 날짜 · 애널리스트 목표가는 이 도구에 없다(가격 쪽 도구가 있으면 그쪽에서)
+        사라 · 팔아라 · 들고 있어라 · 전망은 말하지 말 것. 판단은 사용자가 한다. 수량 · 금액은 이 도구가 내보내지 않는다."""
+        held, note = {}, None
+        if holdings is not None:
+            try:
+                held = holdings() or {}
+            except (Exception, SystemExit) as e:  # noqa: BLE001 잔고를 못 읽어도 계획 종목은 본다
+                note = f"증권사 잔고를 못 읽음({type(e).__name__}). 계획 종목만 봤다"
+        num = lambda v: Decimal(str(v)) if v not in (None, "") else None  # 숫자는 문자열로 나가게
+        held = {t: {k: num(v.get(k)) for k in ("avg", "now")} for t, v in held.items()}  # 수량은 넘기지 않는다
+        with connect(dsn) as conn:
+            items = queries.check(conn, date.today(), held, max(1, min(since_days, 365)))
+        missing = [i["ticker"] for i in items if not i["in_graph"]]
+        if missing:
+            note = (
+                note + ". " if note else ""
+            ) + f"그래프에 없어 사실을 못 모은 종목: {', '.join(missing)} (서버에서 `onto watch add <TICKER>`)"
+        return _plain({"items": items, "note": note})
 
     @mcp.tool
     def flow_asof(asof: str | None = None, since: str | None = None) -> dict:
@@ -313,7 +347,14 @@ def main(argv: list[str] | None = None) -> None:
         uvicorn.run(web_app(os.environ["ONTO_DSN"]), host=HOST, port=PORT)
         return
     fetch = SecClient(os.environ["SEC_USER_AGENT"]) if os.environ.get("SEC_USER_AGENT") else None
-    server = build_server(os.environ["ONTO_DSN"], fetch=fetch, **({} if args.no_auth else _github_auth()))
+    holdings = None
+    if os.environ.get("ONTO_KIS_ENV") or os.environ.get("KIS_APP_KEY"):  # 선택 부품: 잔고(현재가 · 평균 매입가)
+        from onto.kis import KisClient
+
+        holdings = lambda: KisClient.from_env().holdings()  # 부를 때마다 읽는다(토큰은 파일에 남는다)
+    server = build_server(
+        os.environ["ONTO_DSN"], fetch=fetch, holdings=holdings, **({} if args.no_auth else _github_auth())
+    )
     server.run(transport="http", host=HOST, port=PORT)
 
 

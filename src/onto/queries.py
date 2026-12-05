@@ -1,7 +1,8 @@
 """MCP 도구가 부를 읽기 함수. 모두 dict 목록(또는 dict)을 돌려준다."""
 
 import re
-from datetime import date
+from datetime import date, timedelta
+from decimal import Decimal
 
 from onto.sec import archive_url
 
@@ -143,3 +144,83 @@ def whats_new(conn, since: date) -> dict:
             for t in trades
         ],
     }
+
+
+CHECK_ROWS = 8  # 종목마다 공시 · 이야기 줄을 이만큼까지
+
+
+def _pct(a, b) -> str | None:
+    """a가 b보다 몇 % 위인가(소수 한 자리 문자열). 값이 없으면 None."""
+    if not a or not b:
+        return None
+    return str(round((Decimal(a) / Decimal(b) - 1) * 100, 1) + 0)  # + 0: -0.0을 0.0으로
+
+
+def _value_at(conn, series_id: str, d: date):
+    r = conn.execute(
+        "SELECT value FROM observation WHERE series_id = %s AND known <= %s ORDER BY known DESC, period DESC LIMIT 1",
+        (series_id, d),
+    ).fetchone()
+    return r["value"] if r else None
+
+
+def check(conn, today: date, held: dict | None = None, days: int = 30) -> list[dict]:
+    """내 종목 점검: 살아 있는 계획 종목과 잔고 종목(held)을 합쳐, 종목마다 기준일(since) 뒤에 생긴 사실과 가격 위치.
+    held: {티커: {"avg" 평균 매입가, "now" 현재가(없으면 0)}} (KIS 잔고. 없으면 계획 종목만). 수량 · 금액은 받지도 내보내지도 않는다.
+    기준일: 계획이 있으면 계획을 정한 날, 없으면 today - days.
+    행: {"ticker", "name", "in_graph", "held", "since", "plan"(entry · stop · target · reason · status · created · bought, 없으면 null),
+         "price": {"now", "avg", "vs_avg_pct", "to_stop_pct", "to_target_pct"}(아는 것만),
+         "filings"(8-K · 10-Q · 10-K), "stories"(제목에 이 회사 이름이 나온 이야기 줄), "fed"(그 사이 연준 결정),
+         "exposures"(최근 10-K가 영향받는다고 쓴 지표: 인용문 · 기준일 값 · 지금 값 · 변화), "last_earnings"(마지막 8-K 2.02 날)}"""
+    from onto.plans import list_plans
+
+    held = {k.upper(): v for k, v in (held or {}).items()}
+    plans = {p["ticker"].upper(): p for p in list_plans(conn, "open") if p["ticker"]}
+    fed = conn.execute("SELECT happened, title, url FROM event WHERE kind = 'fomc' ORDER BY happened DESC").fetchall()
+    out = []
+    for t in sorted(set(plans) | set(held)):
+        p, h = plans.get(t), held.get(t) or {}
+        since = p["created"] if p else today - timedelta(days=days)
+        c = conn.execute("SELECT cik, ticker, name FROM company WHERE upper(ticker) = %s", (t,)).fetchone()
+        now, avg = h.get("now") or None, h.get("avg") or (p["bought"] if p else None)
+        price = {"now": now, "avg": avg, "vs_avg_pct": _pct(now, avg)}
+        if p:
+            price |= {"to_stop_pct": _pct(p["stop"], now), "to_target_pct": _pct(p["target"], now)}
+        row = {
+            "ticker": t, "name": c["name"] if c else (p["name"] if p else None), "in_graph": c is not None,
+            "held": t in held, "since": since,
+            "plan": {k: p[k] for k in ("entry", "stop", "target", "reason", "status", "created", "bought")} if p else None,
+            "price": {k: v for k, v in price.items() if v is not None},
+            "filings": [], "stories": [], "exposures": [], "last_earnings": None,
+            "fed": [{"date": f["happened"], "title": f["title"], "url": f["url"]} for f in fed if f["happened"] >= since],
+        }  # fmt: skip
+        if c:
+            row["filings"] = recent_filings(conn, t, since, ("8-K", "10-Q", "10-K"))[:CHECK_ROWS]
+            row["stories"] = conn.execute(
+                "SELECT l.day, l.title, l.headline, l.source, l.url FROM story s JOIN story_line l ON l.story_id = s.id "
+                "WHERE (%s = ANY(s.ciks) OR %s = ANY(s.tickers)) AND l.day >= %s ORDER BY l.day DESC LIMIT %s",
+                (c["cik"], t, since, CHECK_ROWS),
+            ).fetchall()
+            earn = conn.execute(
+                "SELECT max(f.filed) AS d FROM filing f JOIN filing_company fc USING (accession) "
+                "WHERE fc.cik = %s AND f.form = '8-K' AND '2.02' = ANY(f.items)",
+                (c["cik"],),
+            ).fetchone()
+            row["last_earnings"] = earn["d"]
+            for e in conn.execute(
+                """
+                SELECT e.series_id, s.name, s.unit, e.strength, e.quote, f.filed, f.accession, f.document
+                FROM exposure e JOIN series s ON s.id = e.series_id JOIN filing f ON f.accession = e.accession
+                WHERE e.cik = %s AND f.filed = (SELECT max(f2.filed) FROM exposure e2 JOIN filing f2 USING (accession) WHERE e2.cik = %s)
+                ORDER BY e.strength DESC, e.series_id
+                """,
+                (c["cik"], c["cik"]),
+            ).fetchall():
+                then, cur = _value_at(conn, e["series_id"], since), _value_at(conn, e["series_id"], today)
+                row["exposures"].append({
+                    "indicator": e["name"], "unit": e["unit"], "strength": e["strength"], "quote": e["quote"],
+                    "said": e["filed"], "url": archive_url(c["cik"], e["accession"], e["document"]),
+                    "then": then, "now": cur, "change": None if then is None or cur is None else cur - then,
+                })  # fmt: skip
+        out.append(row)
+    return out

@@ -388,6 +388,7 @@ function render() {
   const { data, ask, q } = state;
   if (!data) return;
   const today = data.asof === iso(state.last), msgs = [], keys = [], row = el("div", "row");
+  let answer = null;  // 답 말풍선: 나오면 그 첫 줄로 스크롤한다(폰에서는 답이 채팅 칸보다 길다)
   const playing = today && q != null, bs = state.beats, end = playing && state.beat >= bs.length;
   document.getElementById("chatDay").textContent = ask.day ? `${ask.day} 아침에 만들어 둔 답` : "";
   if (!today) msgs.push(el("p", "sys", `${data.asof}까지 알려진 것만 그린 지도입니다. 질문은 오늘 것만 있습니다. 점을 누르면 그날 살아 있던 선과 출처가 나옵니다.`));
@@ -402,7 +403,8 @@ function render() {
       if (end) {
         const src = el("ul");
         item.sources.forEach((u) => { const li = el("li"); li.append(source(u, cut(host(u) + new URL(u).pathname, 48))); src.append(li); });
-        msgs.push(bubble("ai answer", el("p", "head", "답"), el("p", "text", item.answer), el("p", "head", "출처"), src, el("p", "small", "출처는 도구가 돌려준 링크와 같은지 코드가 확인했습니다.")));
+        answer = bubble("ai answer", el("p", "head", "답"), el("p", "text", item.answer), el("p", "head", "출처"), src, el("p", "small", "출처는 도구가 돌려준 링크와 같은지 코드가 확인했습니다."));
+        msgs.push(answer);
       } else if (state.auto) { const t = bubble("ai typing"); t.append(el("i"), el("i"), el("i")); t.setAttribute("aria-label", "다음 것을 읽는 중"); msgs.push(t); }
     }
   }
@@ -430,7 +432,7 @@ function render() {
   thread.replaceChildren(...msgs);
   chips.replaceChildren(...keys, p);
   chips.classList.toggle("busy", playing && !end && !state.every);  // 폰에서는 읽는 동안 다른 질문 단추를 접는다
-  thread.scrollTop = thread.scrollHeight;
+  thread.scrollTop = answer ? answer.offsetTop - thread.offsetTop - 8 : thread.scrollHeight;
   if (scene) scene.focus();
 }
 const STEP_MS = 3200;

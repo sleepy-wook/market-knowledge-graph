@@ -197,6 +197,7 @@ The full definition is one file, [`sql/schema.sql`](sql/schema.sql). It is appli
 | `flow_asof` | Indicator values, events and claims as known on a given date |
 | `add_event`, `add_claim` | Adds a hand-entered event or a link a source states |
 | `set_plan`, `record_trade`, `my_plans` | The private trade-plan ledger |
+| `check_holdings` | For each planned or held stock: filings, stories and Fed decisions since the plan date, how the indicators its 10-K names have moved, and the price against the stop and target. It returns no quantities. The model on the phone matches these facts against my written reason; it does not say buy or sell |
 
 The server uses GitHub OAuth and then checks the login against one allowed account. OAuth alone would let any GitHub user in.
 
