@@ -4,7 +4,7 @@ A knowledge graph of US companies, macro indicators, Fed statements and world ev
 
 Live: **[stock.wookie.me](https://stock.wookie.me)** (interface in Korean)
 
-![The graph on 2026-12-04: indicators and the Fed on top, companies on the left, world events on the right](docs/img/graph.png)
+![The graph on 2026-12-05: world events and stories on top, indicators and the Fed in the middle, companies below](docs/img/graph.png)
 
 ## Why I built it
 
@@ -37,11 +37,20 @@ Everything is public data. No scraping of news sites, and no article text is sto
 | [ALFRED](https://alfred.stlouisfed.org) | The dates on which CPI and jobs figures were released | Daily | No key |
 | [Federal Reserve](https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm) | FOMC calendar and the text of each statement | Daily | Nothing |
 | [Wikipedia Current events](https://en.wikipedia.org/wiki/Portal:Current_events) | One page of wikitext per day | Daily, one request every 6 seconds | A descriptive User-Agent |
-| Anthropic API | Claude Haiku reads statements, 10-K excerpts and event lists | Only for text that has not been read yet | An API key |
+| [GDELT](https://www.gdeltproject.org/) | The article list files (outlet, headline, URL; no article text), one per minute | Daily, for the day before | A descriptive User-Agent |
+| Anthropic API | Claude Haiku reads statements, 10-K excerpts and event lists, and translates a headline. Claude Sonnet answers yes/no questions about headlines | Only for text that has not been read yet | An API key |
 
-Two sources were dropped because they refuse automated requests (BLS returns 403, GDELT returns 429 on the first call). I did not work around either.
+Two sources were dropped because they refuse automated requests (BLS returns 403, GDELT's search API returns 429 on the first call). I did not work around either. GDELT's published list files are a different door and are read as offered.
 
 From Wikipedia, the model may pick at most 3 lines a week, only from four categories (war and sanctions, economic decisions by governments and central banks, energy supply, trade and tariffs), and only lines that link to a news article. The stored row is a one-line title, the line as it read that day, the article URL and the Wikipedia page it came from.
+
+### Stories from headlines
+
+Wikipedia misses most company news, so a second path counts words. Each day the English headlines of 38 business and news outlets are split into words and word pairs, and a word that appears at least 10 times and 2.5 times its busiest day of the previous nine becomes a candidate. Words that share headlines are grouped, and a group whose headlines come mostly from general news outlets is dropped. No list of topics or companies is involved.
+
+The model is asked three yes/no questions (do these headlines describe one event, is this the same story as one already alive, does today's spike continue it) and translates one headline into Korean. It does not choose what matters: a story exists because of a count, and its size is today's count divided by the count before it appeared. A story stays for 30 days after its last line.
+
+A story is linked without any model. If one of its words is on a short fixed list for an indicator (`brent crude` for Brent, `jobs report` for unemployment), a line goes to that indicator. If a headline names a listed company, a line goes to that company, which is drawn as a small dot when its filings have not been loaded. Each line carries the headline and its URL. Stored rows are counts, headlines and links.
 
 ## Table design
 
@@ -224,11 +233,12 @@ uv run onto-mcp --web-only                 # the site at http://127.0.0.1:8101
 
 `flow-sync --no-llm` loads the indicators without an API key. Add companies after the first `flow-sync`, since a 10-K exposure is stored only if its indicator exists.
 
-To keep it current, run the two sync jobs once a day:
+To keep it current, run the three sync jobs once a day:
 
 ```cron
 40 6 * * * cd ~/wook-ontology && ~/.local/bin/uv run onto flow-sync >> flow-sync.log 2>&1
 50 6 * * * cd ~/wook-ontology && ~/.local/bin/uv run onto news-sync >> news-sync.log 2>&1
+55 6 * * * cd ~/wook-ontology && ~/.local/bin/uv run onto story-sync >> story-sync.log 2>&1
 ```
 
 ### Connecting Claude
@@ -257,6 +267,7 @@ The tests need Postgres and nothing else. Network responses are recorded files u
 - Coverage is whatever you add. The live site has five companies.
 - "A source said A led to B" is not "A caused B". The graph records statements. The Fed can be wrong, and a 10-K risk section lists things that may never happen.
 - Event selection leans toward whatever dominates the Wikipedia page that week. In 2026 that has been the Iran war and oil.
+- Company tags on stories come from matching words against SEC company names, and some are wrong (a Verizon story tagged with AT&T).
 - Customer extraction reads only the passages of a 10-K around phrases like "accounted for" and "10% of total revenues". A customer named elsewhere is missed.
 - Site text, code comments and commit messages are in Korean. Prompts are in English.
 

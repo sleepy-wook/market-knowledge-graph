@@ -277,7 +277,7 @@ function chaptersOf(data) {
     { kinds: ["article"], cam: [15, 17, 22], aim: [0, 6.5, 0], eyebrow: "위에서 허리로", title: "사건이 지표를 말할 때만 흘러내립니다",
       text: [`사건 ${data.nodes.filter((n) => n.type === "event").length}건 가운데 지표를 직접 말한 줄만 이었습니다.`] },
     { kinds: ["story"], ids: stories.map((n) => n.id), cam: [-13, 21, 19], aim: [0, 10.5, 0], eyebrow: "맨 위 한가운데", title: "기사 제목에서 평소보다 튄 이야기",
-      text: ["경제 매체 제목에 갑자기 많이 나온 낱말을 묶었습니다. 기사가 잦아들면 작아지다 사라집니다. 낱말이 지표 이름이거나 보유 종목 이름일 때만 선을 긋습니다."],
+      text: ["경제 매체 제목에 갑자기 많이 나온 낱말을 묶었습니다. 기사가 잦아들면 작아지다 사라집니다. 낱말이 지표 이름이거나 제목에 상장사 이름이 나올 때만 선을 긋습니다."],
       count: `이야기 ${stories.length}개, 선 ${of(data, "story").length}줄`, credit: true },
     { kinds: ["fed"], cam: [10, 9, 17], aim: [0, 0, 0], eyebrow: "허리 한가운데", title: fed ? fed.title : "연준",
       text: ["연준 성명이 이름을 부른 지표만 가운데로 이어집니다."] },
