@@ -3,21 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Wook stock</title>
-<meta name="description" content="지표 · 연준 · 사건 · 회사를 출처가 말한 연결로만 이은 지도. 날짜를 당기면 그날의 모습으로 바뀜.">
+<title>출처 지도</title>
+<meta name="description" content="지표 · 연준 · 사건 · 회사를 출처가 말한 연결로만 이은 지도. AI가 이 지도를 읽고 답한 질문을 누르면 읽은 점이 차례로 켜집니다.">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/site.css">
 <style>
-html, body { background: var(--deep); }
-.bar { position: sticky; top: 0; z-index: 5; }
-.time { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; padding: 10px 20px; border-bottom: 1px solid var(--line); background: var(--sky); }
-.time button { background: none; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); font: 500 14px var(--sans); padding: 5px 12px; cursor: pointer; min-width: 58px; }
-.time button:hover { border-color: var(--gold); color: var(--gold); }
-.time input { flex: 1; min-width: 160px; accent-color: var(--gold); height: 28px; }
-.time output { font: 600 15px var(--serif); font-variant-numeric: tabular-nums; min-width: 9.5em; }
-.time output small { font: 400 13px var(--sans); color: var(--dim); margin-left: 6px; }
+html, body { background: var(--deep); height: 100%; overflow: hidden; }
+#bar { position: fixed; left: 0; right: 0; top: 0; z-index: 5; background: linear-gradient(var(--deep) 35%, transparent); border: 0; }
+#side, .facts, .names, .got pre, .panel { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 #view, #labels { position: fixed; inset: 0; }
-#view canvas { display: block; touch-action: pan-y; }
+#view canvas { display: block; touch-action: none; }
 #labels { pointer-events: none; overflow: hidden; z-index: 1; }
 .tag { position: absolute; left: 0; top: 0; white-space: nowrap; pointer-events: auto; cursor: pointer; background: none; border: 0; padding: 2px 4px;
   font: 600 14px/1.2 var(--serif); color: var(--ink); background: rgba(10, 17, 38, .55); border-radius: 4px; text-shadow: 0 0 6px var(--deep); transition: opacity 400ms; }
@@ -26,27 +21,68 @@ html, body { background: var(--deep); }
 .tag.event, .tag.customer, .tag.filing { font: 400 12.5px/1.2 var(--sans); color: #ffb8a3; } .tag.customer, .tag.filing { color: #b9c8e8; }
 .tag.story { font: 400 12.5px/1.2 var(--sans); color: #8fe6c8; }
 .tag.plan { box-shadow: inset 0 -2px 0 var(--gold); }
+.tag.now { box-shadow: inset 0 0 0 1px var(--gold); color: var(--star); }
 .tag.on { color: var(--deep); background: var(--gold); border-radius: 4px; text-shadow: none; } .tag.on small { color: var(--deep); }
 .tag.off { opacity: 0; pointer-events: none; }
-#story { position: relative; z-index: 2; pointer-events: none; margin-top: calc(-1 * var(--bar, 110px)); }
-#story::before { content: ""; position: fixed; inset: 0 48% 0 0; background: linear-gradient(90deg, var(--deep) 38%, transparent); }
-#story section { position: relative; height: 100vh; height: 100svh; display: flex; align-items: center; padding: var(--bar, 110px) 0 0 clamp(20px, 6vw, 96px); scroll-snap-align: start; }
-#story section > div { width: min(430px, 84vw); pointer-events: auto; }
-#story .eyebrow { font: 500 14px var(--sans); color: var(--dim); margin: 0; }
-#story h1, #story h2 { font: 600 clamp(30px, 4vw, 50px)/1.18 var(--serif); letter-spacing: -.03em; margin: 8px 0 14px; word-break: keep-all; }
-#story h2 { font-size: clamp(26px, 3.2vw, 38px); }
-#story p { margin: 0 0 10px; color: var(--dim); max-width: 27em; word-break: keep-all; }
-#story p.count { color: var(--ink); font-variant-numeric: tabular-nums; }
-#story blockquote { margin: 16px 0 6px; padding-left: 14px; border-left: 2px solid var(--gold); color: var(--ink); font-size: 14px; overflow-wrap: anywhere; }
-#story details { margin-top: 8px; font-size: 14px; } #story summary { color: var(--gold); cursor: pointer; width: fit-content; }
-.names { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 4px; max-height: 26vh; overflow-y: auto; }
+
+/* 왼쪽 글: 질문 목록 → 걸음 → 답. 덩어리는 오른쪽에 둔다 */
+#shade { position: fixed; inset: 0 48% 0 0; background: linear-gradient(90deg, var(--deep) 38%, transparent); pointer-events: none; z-index: 1; }
+#side { position: fixed; left: clamp(20px, 5vw, 72px); top: var(--bar, 64px); bottom: 84px; width: min(420px, 84vw); z-index: 2; overflow-y: auto; display: flex; }
+#sideBody { margin: auto 0; width: 100%; padding: 12px 4px; }
+html.picked #side { visibility: hidden; }
+#side h1 { font: 600 clamp(26px, 2.6vw, 34px)/1.25 var(--serif); letter-spacing: -.03em; margin: 0 0 10px; word-break: keep-all; }
+#side h2 { font: 600 22px/1.4 var(--serif); letter-spacing: -.02em; margin: 2px 0 14px; word-break: keep-all; }
+#side p { margin: 0 0 10px; color: var(--dim); word-break: keep-all; }
+#side .small { font-size: 13px; }
+#side .count { color: var(--ink); font-variant-numeric: tabular-nums; }
+.qs { list-style: none; margin: 18px 0 14px; padding: 0; border-top: 1px solid var(--line); }
+.q { display: block; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line); padding: 14px 0; cursor: pointer; color: var(--ink); }
+.q .why { display: block; color: var(--dim); font: 400 13px/1.5 var(--sans); }
+.q .ask { display: block; font: 600 18px/1.45 var(--serif); word-break: keep-all; transition: color 160ms; }
+.q:hover .ask { color: var(--gold); }
+.ghost { background: none; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); font: 500 14px var(--sans); padding: 7px 16px; cursor: pointer; }
+.ghost:hover:not(:disabled) { border-color: var(--gold); color: var(--gold); } .ghost:disabled { opacity: .35; cursor: default; }
+.back { background: none; border: 0; color: var(--dim); font: 500 13px var(--sans); padding: 4px 0; margin-bottom: 8px; cursor: pointer; }
+.back::before { content: "‹ "; } .back:hover { color: var(--ink); }
+.steps { display: flex; gap: 6px; margin: 0 0 16px; }
+.steps button { position: relative; flex: 0 1 26px; height: 4px; padding: 0; border: 0; border-radius: 2px; background: var(--line); cursor: pointer; }
+.steps button::after { content: ""; position: absolute; inset: -10px 0; }
+.steps .done { background: var(--dim); } .steps .on { background: var(--gold); }
+#side .said { font-size: 13px; border-left: 2px solid var(--line); padding-left: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+#side .did { color: var(--ink); font-size: 16px; }
+.facts { list-style: none; margin: 4px 0 8px; padding: 0; max-height: 30vh; overflow-y: auto; }
+.facts li { padding: 5px 0 5px 12px; border-left: 2px solid var(--gold); margin: 0 0 6px; font-size: 14px; color: var(--ink); overflow-wrap: anywhere; }
+.facts .src { color: var(--dim); font-size: 13px; }
+.got summary { cursor: pointer; color: var(--dim); font-size: 13px; width: fit-content; }
+.got pre { margin: 8px 0 0; padding: 10px; background: rgba(10, 17, 38, .8); border: 1px solid var(--line); border-radius: 8px; max-height: 220px; overflow: auto;
+  font: 12px/1.5 ui-monospace, Consolas, monospace; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+#side .answer h3 { font: 600 14px/1.3 var(--sans); color: var(--gold); margin: 0 0 6px; }
+#side .answer p { color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+#side .answer ul { margin: 0 0 4px; padding: 0 0 0 18px; font-size: 13px; overflow-wrap: anywhere; }
+.ctl { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0; }
+.names { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 4px 0 10px; max-height: 24vh; overflow-y: auto; }
+#side details.list summary { color: var(--gold); cursor: pointer; width: fit-content; font-size: 14px; }
 .who { background: none; border: 0; padding: 2px 0; color: var(--ink); font: 500 14px var(--sans); cursor: pointer; text-align: left; }
 .who:hover { color: var(--gold); }
-#story .pair .who { font: 600 15px var(--serif); color: var(--gold); }
-html.picked #story { visibility: hidden; }
-#dots { position: fixed; right: 18px; top: 50%; transform: translateY(-50%); z-index: 3; display: grid; gap: 10px; }
-#dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--line); transition: 300ms; } #dots i.on { background: var(--gold); transform: scale(1.5); }
-.panel { position: fixed; left: 20px; top: calc(var(--bar, 110px) + 16px); bottom: 16px; width: 400px; max-width: calc(100% - 40px); z-index: 4;
+
+/* 아래 시간 띠: 손잡이를 끌거나 한 주씩 넘긴다 */
+.strip { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: flex; align-items: flex-end; gap: 4px; padding: 10px clamp(12px, 4vw, 56px) 10px;
+  background: linear-gradient(transparent, var(--deep) 40%); }
+.strip button { background: none; border: 1px solid transparent; border-radius: 999px; color: var(--dim); font: 500 13px/1 var(--sans); padding: 8px 10px; margin-bottom: 14px; cursor: pointer; min-width: 34px; }
+#prev, #next { font-size: 20px; padding: 3px 10px 5px; }
+.strip button:hover { color: var(--ink); border-color: var(--line); }
+.rail { position: relative; flex: 1; min-width: 0; padding-top: 26px; height: 64px; margin: 0 6px; }
+.rail input { display: block; width: 100%; margin: 0; height: 16px; -webkit-appearance: none; appearance: none; background: transparent; cursor: pointer; position: relative; z-index: 1; }
+.rail input::-webkit-slider-runnable-track { height: 2px; background: var(--line); border-radius: 1px; }
+.rail input::-moz-range-track { height: 2px; background: var(--line); border-radius: 1px; }
+.rail input::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; background: var(--gold); margin-top: -6px; box-shadow: 0 0 0 5px rgba(217, 178, 95, .16); }
+.rail input::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: var(--gold); box-shadow: 0 0 0 5px rgba(217, 178, 95, .16); }
+.years i { position: absolute; top: 30px; width: 1px; height: 8px; background: var(--dim); opacity: .7; }
+.years span { position: absolute; top: 12px; left: 0; transform: translateX(-50%); font: 400 11px/1 var(--sans); font-style: normal; color: var(--dim); font-variant-numeric: tabular-nums; }
+.bubble { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; pointer-events: none; padding: 3px 9px; border-radius: 999px;
+  background: var(--card); border: 1px solid var(--line); font: 600 12.5px/1.2 var(--sans); font-variant-numeric: tabular-nums; color: var(--ink); }
+
+.panel { position: fixed; left: 20px; top: calc(var(--bar, 64px) + 8px); bottom: 84px; width: 400px; max-width: calc(100% - 40px); z-index: 4;
   background: rgba(22, 34, 74, .94); border: 1px solid var(--line); border-radius: 10px; padding: 18px 18px 22px; overflow-y: auto;
   transition: transform 200ms cubic-bezier(.22, 1, .36, 1), opacity 200ms cubic-bezier(.22, 1, .36, 1); }
 .panel[hidden] { display: block; visibility: hidden; opacity: 0; transform: translateX(-16px); pointer-events: none; }
@@ -70,37 +106,40 @@ html.picked #story { visibility: hidden; }
 .score .num { text-align: right; font-variant-numeric: tabular-nums; }
 .score .why { grid-column: 2 / 4; color: var(--dim); font-size: 12px; margin: -2px 0 4px; }
 @media (max-width: 720px) {
-  .time { padding: 8px 16px; } .time output { order: -1; width: 100%; }
-  #story::before { inset: 45% 0 0 0; background: linear-gradient(transparent, var(--deep) 45%); }
-  #story section { align-items: flex-end; padding: var(--bar, 110px) 16px 22px; }
-  #story section > div { width: 100%; }
-  #story h1, #story h2 { font-size: 26px; margin: 4px 0 8px; } #story p { font-size: 14px; margin-bottom: 6px; }
-  #story blockquote { font-size: 13px; margin-top: 8px; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
-  #dots { right: 8px; top: 34%; }
+  #shade { inset: 38% 0 0 0; background: linear-gradient(transparent, var(--deep) 32%); }
+  #side { left: 0; right: 0; top: auto; bottom: 96px; width: auto; max-height: 44%; padding: 0 16px; }
+  #sideBody { padding: 8px 0 4px; }
+  #side h1 { font-size: 22px; margin-bottom: 6px; } #side h2 { font-size: 18px; margin-bottom: 10px; } #side p { font-size: 14px; margin-bottom: 8px; }
+  .qs { margin: 10px 0; } .q { padding: 9px 0; } .q .ask { font-size: 15.5px; } .q .why { display: none; }
+  .facts { max-height: 22vh; }
   .tag { font-size: 12.5px; } .tag.company { font-size: 14px; }
-  .panel { left: 0; right: 0; top: auto; bottom: 0; width: auto; max-width: none; max-height: 58%; border-radius: 14px 14px 0 0; border-width: 1px 0 0; }
+  .strip button { padding: 8px 7px; min-width: 30px; }
+  .panel { left: 0; right: 0; top: auto; bottom: 0; width: auto; max-width: none; max-height: 62%; border-radius: 14px 14px 0 0; border-width: 1px 0 0; z-index: 6; }
   .panel[hidden] { transform: translateY(16px); }
 }
 </style>
 </head>
 <body>
-<div class="bar" id="bar">
-  <header class="top">
-    <a class="brand" href="/">Wook stock</a>
-    <nav aria-label="페이지"><a href="/" aria-current="page">흐름</a><a href="/ask">질문</a><a href="/plans">계획</a><a href="/market">시장</a></nav>
-  </header>
-  <div class="time">
-    <output id="asofLabel" for="asof">불러오는 중</output>
-    <button type="button" id="play">재생</button>
-    <input type="range" id="asof" min="0" max="0" value="0" step="1" aria-label="기준 날짜(한 주 단위)">
-    <button type="button" id="now">오늘</button>
-  </div>
-</div>
+<header class="top" id="bar">
+  <a class="brand" href="/">출처 지도</a>
+  <nav aria-label="페이지"><a href="/" aria-current="page">지도</a><a href="/plans">매매 기록</a><a href="/market">시장</a></nav>
+</header>
 <div id="view" aria-hidden="true"></div>
+<div id="shade" aria-hidden="true"></div>
 <div id="labels"></div>
-<main id="story"></main>
-<div id="dots" aria-hidden="true"></div>
+<main id="side"><div id="sideBody" aria-live="polite"><p>불러오는 중</p></div></main>
 <aside class="panel" id="panel" hidden aria-live="polite"></aside>
+<div class="strip" id="strip">
+  <button type="button" id="play" aria-label="지난 날부터 오늘까지 재생">▶</button>
+  <button type="button" id="prev" aria-label="한 주 전">‹</button>
+  <div class="rail">
+    <div class="years" id="years" aria-hidden="true"></div>
+    <output class="bubble" id="asofLabel" for="asof"></output>
+    <input type="range" id="asof" min="0" max="0" value="0" step="1" aria-label="기준 날짜(한 주 단위)">
+  </div>
+  <button type="button" id="next" aria-label="한 주 뒤">›</button>
+  <button type="button" id="now">오늘</button>
+</div>
 <script type="importmap">{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 <script type="module">
 const NS = "http://www.w3.org/2000/svg", DAY = 864e5;
@@ -135,9 +174,11 @@ const cut = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 const narrow = () => matchMedia("(max-width: 720px)").matches;
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-const panel = document.getElementById("panel"), story = document.getElementById("story"), dots = document.getElementById("dots");
+const panel = document.getElementById("panel");
 const slider = document.getElementById("asof"), label = document.getElementById("asofLabel"), play = document.getElementById("play");
-const state = { last: 0, weeks: 0, data: null, byId: new Map(), picked: null, timer: null, cache: new Map(), seq: 0, chapters: [], chapter: 0 };
+// mode: list(질문 목록, 지도는 어둡게) → play(질문 하나를 걸음마다) → all(전부 켠 지도)
+const state = { last: 0, weeks: 0, data: null, byId: new Map(), picked: null, timer: null, cache: new Map(), seq: 0,
+  ask: { day: null, items: [] }, mode: "list", q: 0, beats: [], beat: 0, auto: false, autoT: null, past: false };
 let scene = null;  // 입체 장면(못 그리는 기기에서는 null: 글과 패널만)
 
 const dayOf = (week) => iso(state.last - (state.weeks - week) * 7 * DAY);
@@ -265,69 +306,184 @@ function select(id) {
   if (scene) scene.focus();
 }
 
-// ── 장: 스크롤 한 화면에 한 가지 이야기. 글은 그날 자료에서 뽑고, 0줄인 장은 건너뛴다 ──
-const of = (data, ...kinds) => data.links.filter((l) => kinds.includes(l.kind));
-const best = (links) => links.filter((l) => l.quote).sort((a, b) => b.pull - a.pull || b.stated.localeCompare(a.stated))[0];
-function chaptersOf(data) {
-  const fed = state.byId.get("fed"), count = (n) => `출처 있는 선 ${n}줄`, stories = data.nodes.filter((n) => n.type === "story");
-  const all = [
-    { kinds: null, cam: [0, 13, 50], aim: [0, 0, 0], eyebrow: "지표 · 연준 · 사건 · 회사", title: "출처가 말한 것만 이은 지도",
-      text: ["선 하나하나는 공시나 성명, 기사에 실제로 적힌 문장입니다. 위는 세상에서 일어난 일, 허리는 지표와 연준, 아래는 회사입니다.", "내려 보거나 점을 눌러 보세요. 날짜 막대를 당기면 그날의 모습으로 바뀝니다."],
-      count: `점 ${data.nodes.length}개, 출처 있는 선 ${data.links.length}개`, names: true },
-    { kinds: ["article"], cam: [15, 17, 22], aim: [0, 6.5, 0], eyebrow: "위에서 허리로", title: "사건이 지표를 말할 때만 흘러내립니다",
-      text: [`사건 ${data.nodes.filter((n) => n.type === "event").length}건 가운데 지표를 직접 말한 줄만 이었습니다.`] },
-    { kinds: ["story"], ids: stories.map((n) => n.id), cam: [-13, 21, 19], aim: [0, 10.5, 0], eyebrow: "맨 위 한가운데", title: "기사 제목에서 평소보다 튄 이야기",
-      text: ["경제 매체 제목에 갑자기 많이 나온 낱말을 묶었습니다. 기사가 잦아들면 작아지다 사라집니다. 낱말이 지표 이름이거나 제목에 상장사 이름이 나올 때만 선을 긋습니다."],
-      count: `이야기 ${stories.length}개, 선 ${of(data, "story").length}줄`, credit: true },
-    { kinds: ["fed"], cam: [10, 9, 17], aim: [0, 0, 0], eyebrow: "허리 한가운데", title: fed ? fed.title : "연준",
-      text: ["연준 성명이 이름을 부른 지표만 가운데로 이어집니다."] },
-    { kinds: ["exposure"], cam: [-17, -3, 25], aim: [0, -5, 0], eyebrow: "허리에서 아래로", title: "회사가 스스로 적은 위험",
-      text: ["연간 보고서의 위험 요인에서 회사가 직접 꼽은 지표입니다."] },
-    { kinds: ["customer", "filing"], cam: [0, -4, 42], aim: [0, -10.5, 0], eyebrow: "회사 둘레", title: "큰 고객과 최근 공시",
-      text: ["공시에 적힌 큰 고객과 최근 90일의 속보 공시가 회사 곁에 있습니다."] },
-  ];
-  return all.map((c) => ({ ...c, links: c.kinds ? of(data, ...c.kinds) : data.links }))
-    .filter((c) => !c.kinds || c.links.length || (c.ids && c.ids.length))
-    .map((c) => ({ ...c, count: c.count || count(c.links.length) }));
+// ── 질문: AI가 아침에 만들어 둔 것. 걸음마다 그때 읽은 점과 선만 켠다(누를 때 AI를 부르지 않는다) ──
+const TOOL = { find: "점 찾기", node: "점과 선 읽기", recent_filings: "최근 공시 읽기" };
+const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return u; } };
+function btn(text, cls, fn) {
+  const b = el("button", cls, text);
+  b.type = "button";
+  b.addEventListener("click", fn);
+  return b;
 }
-function tell(data) {
-  state.chapters = chaptersOf(data);
-  story.replaceChildren(...state.chapters.map((c, i) => {
-    const sec = el("section"), box = el("div");
-    box.append(el("p", "eyebrow", c.eyebrow), el(i ? "h2" : "h1", "", c.title), ...c.text.map((t) => el("p", "", t)), el("p", "count", c.count));
-    const top = c.kinds && best(c.links);
-    if (top) {
-      const pair = el("p", "pair");
-      pair.append(jump(top.from, state.byId.get(top.from).label), " → ", jump(top.to, state.byId.get(top.to).label));
-      const src = el("p"); src.append(source(top.url, `${sayer(top)}, ${top.stated} 원문`));
-      box.append(el("blockquote", "", cut(top.quote, 260)), pair, src);
+// 도구가 돌려준 것 가운데 사람이 읽을 사실(인용문 · 제목 · 공시)만 몇 줄. 전체는 '받은 것 그대로 보기'에 있다
+function facts(out) {
+  const rows = [], push = (text, url, src) => { if (text) rows.push({ text, url, src }); };
+  if (Array.isArray(out)) {
+    for (const r of out) {
+      if (r.form) push(`${r.filed} ${r.form}${r.items && r.items.length ? " (" + r.items.join(", ") + ")" : ""}`, r.url, "SEC");
+      else if (r.label) push(`${r.label}${r.date ? ", " + r.date : ""}`);
     }
-    if (c.credit) { const p = el("p"); p.append("제목 자료: ", source("https://www.gdeltproject.org/", "GDELT 프로젝트")); box.append(p); }
-    if (c.names) {
-      const d = el("details"), names = el("div", "names");
-      names.append(...[...data.nodes].sort((a, b) => b.score - a.score).map((n) => jump(n.id, n.label)));
-      d.append(el("summary", "", "점 목록"), names);
-      box.append(d);
-    }
-    sec.append(box);
-    return sec;
-  }));
-  dots.replaceChildren(...state.chapters.map(() => el("i")));
-  enter(Math.min(state.chapter, state.chapters.length - 1), true);
+  } else if (out && out.node) {
+    for (const x of out.node.lines || []) push(`${x.day} ${x.title || x.headline}`, x.url, x.source);
+    for (const x of out.links || []) push(`${x.other_label}: ${x.quote || "(인용문 없음)"}`, x.url, `${x.source || ""} ${x.stated || ""}`.trim());
+  }
+  return rows.slice(0, 6);
 }
-function enter(i, force) {
-  if (i === state.chapter && !force) return;
-  state.chapter = i;
-  [...dots.children].forEach((e, k) => e.classList.toggle("on", k === i));
+// 걸음 하나 = 도구 호출 하나. 그때 받은 것에서 지도 위의 점(ids)과 선(links: 자료의 선 번호)을 찾는다. 모르는 도구를 부른 걸음은 뺀다
+function beatsOf(q) {
+  const { data } = state, out = [], byUrl = new Map(data.nodes.filter((n) => n.url).map((n) => [n.url, n.id]));
+  let said = null;
+  for (const s of q.steps) {
+    if (s.text) { said = s.text; continue; }
+    if (!TOOL[s.tool]) { said = null; continue; }
+    const ids = [], links = [], o = s.output, input = s.input || {};
+    const between = (a, b) => data.links.forEach((l, k) => { if ((l.from === a && l.to === b) || (l.from === b && l.to === a)) links.push(k); });
+    if (s.tool === "find" && Array.isArray(o)) o.forEach((r) => ids.push(r.id));
+    else if (s.tool === "node" && o && o.node) { ids.push(input.id); (o.links || []).forEach((x) => { ids.push(x.other); between(input.id, x.other); }); }
+    else if (s.tool === "recent_filings" && Array.isArray(o)) {
+      const c = data.nodes.find((n) => n.type === "company" && n.label === String(input.ticker || "").toUpperCase());
+      if (c) ids.push(c.id);
+      o.forEach((r) => { const f = byUrl.get(r.url); if (f) { ids.push(f); if (c) between(f, c.id); } });
+    }
+    out.push({ step: s, said, ids: [...new Set(ids)].filter((id) => state.byId.has(id)), links });
+    said = null;
+  }
+  return out;
+}
+function say(b) {
+  const s = b.step, o = s.output, input = s.input || {};
+  if (o && o.error) return "받은 것이 없습니다. " + o.error;
+  if (s.tool === "find") return o.length ? `낱말 "${input.text || ""}"에 맞는 점 ${o.length}개를 찾았습니다.` : `낱말 "${input.text || ""}"에 맞는 점이 없었습니다.`;
+  if (s.tool === "node") {
+    const lines = (o.node.lines || []).length, links = o.links.length;
+    const got = [lines && `묶인 기사 제목 ${lines}줄`, links && (links < o.links_total ? `이어진 선 ${o.links_total}개 가운데 ${links}개` : `이어진 선 ${links}개`)].filter(Boolean);
+    return got.length ? `${o.node.label}에서 읽은 것: ${got.join(", ")}.` : `${o.node.label}에는 이어진 선이 없었습니다.`;
+  }
+  return o.length ? `${input.ticker}의 최근 공시 ${o.length}건을 읽었습니다.` : `${input.ticker}의 최근 공시가 없었습니다.`;
+}
+
+const side = document.getElementById("sideBody");
+const credit = () => { const p = el("p", "small"); p.append("기사 제목 자료: ", source("https://www.gdeltproject.org/", "GDELT 프로젝트"), ". 개인 기록이며 투자 권유가 아닙니다."); return p; };
+const LEGEND = "위는 세상에서 일어난 일, 허리는 지표와 연준, 아래는 회사입니다.";
+
+function listView() {
+  const { ask } = state, out = [el("h1", "", "AI가 이 지도를 읽고 답한 질문")];
+  if (!ask.items.length) out.push(el("p", "", "아직 만들어 둔 질문이 없습니다. 매일 아침 한 번 만듭니다."));
+  else {
+    out.push(el("p", "", "질문을 누르면 AI가 읽은 점과 선이 읽은 차례대로 켜집니다."));
+    const ul = el("ul", "qs");
+    ask.items.forEach((q, i) => {
+      const li = el("li"), b = btn("", "q", () => open(i));
+      b.append(el("span", "why", `${q.subject.why}: ${q.subject.label}`), el("span", "ask", q.question));
+      li.append(b); ul.append(li);
+    });
+    out.push(ul);
+  }
+  const ctl = el("div", "ctl");
+  ctl.append(btn("지도 전체 보기", "ghost", () => setMode("all")));
+  out.push(ctl);
+  if (ask.items.length) out.push(el("p", "small", `${ask.day} 아침에 만들어 둔 것입니다. 누를 때는 AI를 부르지 않습니다.`));
+  out.push(el("p", "small", LEGEND), credit());
+  return out;
+}
+function playView() {
+  const q = state.ask.items[state.q], bs = state.beats, i = state.beat, end = i >= bs.length;
+  const out = [btn("질문 목록", "back", () => setMode("list")), el("p", "small", `${q.subject.why}: ${q.subject.label}`), el("h2", "", q.question)];
+  const bar = el("div", "steps");
+  for (let k = 0; k <= bs.length; k++) {
+    const d = btn("", k === i ? "on" : k < i ? "done" : "", () => step(k, true));
+    d.setAttribute("aria-label", k < bs.length ? `${k + 1}번째로 읽은 것` : "답");
+    bar.append(d);
+  }
+  out.push(bar);
+  if (!end) {
+    const b = bs[i];
+    out.push(el("p", "small count", `읽은 것 ${i + 1} / ${bs.length}, ${TOOL[b.step.tool]}`));
+    if (b.said) out.push(el("p", "said", cut(b.said, 220)));
+    out.push(el("p", "did", say(b)));
+    const rows = facts(b.step.output);
+    if (rows.length) {
+      const ul = el("ul", "facts");
+      for (const r of rows) {
+        const li = el("li", "", r.text);
+        if (r.url || r.src) { const src = el("div", "src"); src.append(r.url ? source(r.url, r.src || host(r.url)) : r.src); li.append(src); }
+        ul.append(li);
+      }
+      out.push(ul);
+    }
+    const got = el("details", "got");
+    got.append(el("summary", "", "받은 것 그대로 보기"), el("pre", "", `${b.step.tool}(${JSON.stringify(b.step.input)})\n` + JSON.stringify(b.step.output, null, 1)));
+    got.addEventListener("toggle", () => { if (got.open) pause(); });
+    out.push(got);
+  } else {
+    const box = el("div", "answer"), src = el("ul");
+    q.sources.forEach((u) => { const li = el("li"); li.append(source(u, cut(host(u) + new URL(u).pathname, 64))); src.append(li); });
+    box.append(el("h3", "", "답"), el("p", "", q.answer), el("h3", "", "출처"), src);
+    out.push(box, el("p", "small", "답에 적힌 출처는 도구가 돌려준 링크와 같은지 코드가 확인한 것입니다."));
+  }
+  const ctl = el("div", "ctl"), prev = btn("이전", "ghost", () => step(i - 1, true));
+  prev.disabled = i === 0;
+  ctl.append(prev);
+  if (!end) {
+    ctl.append(btn(i === bs.length - 1 ? "답 보기" : "다음", "ghost", () => step(i + 1, true)));
+    if (!calm) ctl.append(btn(state.auto ? "멈춤" : "자동으로 넘기기", "ghost", () => { state.auto = !state.auto; render(); tick(); }));
+  } else ctl.append(btn("지도 전체 보기", "ghost", () => setMode("all")));
+  out.push(ctl);
+  return out;
+}
+function allView() {
+  const { data, ask } = state, today = data.asof === iso(state.last), out = [];
+  out.push(el("h1", "", today ? "출처가 말한 것만 이은 지도" : `${data.asof}의 지도`));
+  out.push(el("p", "", today ? "선 하나하나는 공시나 성명, 기사에 실제로 적힌 문장입니다. 점을 누르면 그 점의 선과 출처가 나옵니다."
+    : "그날까지 알려진 것만 그렸습니다. 점을 누르면 그날 살아 있던 선과 출처가 나옵니다."));
+  out.push(el("p", "count", `점 ${data.nodes.length}개, 출처 있는 선 ${data.links.length}개`), el("p", "small", LEGEND));
+  const d = el("details", "list"), names = el("div", "names");
+  names.append(...[...data.nodes].sort((a, b) => b.score - a.score).map((n) => jump(n.id, n.label)));
+  d.append(el("summary", "", "점 목록"), names);
+  d.open = !scene;  // 입체 장면을 못 그리는 기기에서는 목록으로 고른다
+  const ctl = el("div", "ctl");
+  if (!today) ctl.append(btn("오늘로 돌아가기", "ghost", () => { stop(); go(state.weeks); }));
+  else if (ask.items.length) ctl.append(btn("질문으로 돌아가기", "ghost", () => setMode("list")));
+  out.push(d, ctl, credit());
+  return out;
+}
+function render() {
+  if (!state.data) return;
+  side.replaceChildren(...(state.mode === "play" ? playView() : state.mode === "all" ? allView() : listView()));
+  side.parentElement.scrollTop = 0;
   if (scene) scene.focus();
+}
+const STEP_MS = 3200;
+function tick() {
+  clearTimeout(state.autoT);
+  if (state.mode === "play" && state.auto && state.beat < state.beats.length) state.autoT = setTimeout(() => step(state.beat + 1), STEP_MS);
+}
+function pause() { if (state.auto) { state.auto = false; clearTimeout(state.autoT); render(); } }
+function step(k, byHand) {
+  if (byHand) state.auto = false;
+  state.beat = Math.max(0, Math.min(state.beats.length, k));
+  render(); tick();
+}
+function open(i) {
+  state.q = i; state.beats = beatsOf(state.ask.items[i]); state.beat = 0; state.mode = "play"; state.auto = !calm;
+  render(); tick();
+}
+function setMode(mode) {
+  clearTimeout(state.autoT); state.auto = false; state.mode = mode;
+  if (state.picked) hide();
+  render();
 }
 
 function apply(data) {
   state.data = data;
   state.byId = new Map(data.nodes.map((n) => [n.id, n]));
-  label.replaceChildren(data.asof + " 기준", el("small", "", data.asof === iso(state.last) ? "오늘" : "그날까지 알려진 것만"));
   if (scene) scene.build(data);
-  tell(data);
+  // 지난 날짜에는 질문이 없다: 전부 켠 지도만. 오늘로 돌아오면 질문 목록으로
+  const today = data.asof === iso(state.last);
+  if (!today && state.mode !== "all") { clearTimeout(state.autoT); state.auto = false; state.mode = "all"; state.past = true; }
+  else if (!today) state.past = true;
+  else if (state.past) { state.past = false; state.mode = "list"; }
+  render();
   if (state.picked && state.byId.has(state.picked)) show(state.picked); else if (state.picked) hide();
 }
 
@@ -358,10 +514,10 @@ async function draw() {
         else p+=aJit*(1.+.05*sin(uT*.9+aMeta.x*40.));
         vec4 mv=modelViewMatrix*vec4(p,1.); gl_Position=projectionMatrix*mv;
         gl_PointSize=aMeta.y*uPx/-mv.z*(.7+.6*aHot);
-        vA=fade*mix(.05,1.,aHot)*smoothstep(110.,30.,-mv.z); vC=aCol; }`,
+        vA=fade*mix(.05,1.,aHot)*smoothstep(220.,40.,-mv.z); vC=aCol; }`,
     fragmentShader: `varying vec3 vC; varying float vA; void main(){ float a=smoothstep(.5,.0,length(gl_PointCoord-.5)); a*=a*vA; gl_FragColor=vec4(vC*a,a); }`,
   });
-  let pts = null, own = [], hot = new Float32Array(0), goal = new Float32Array(0), pos = {}, hue = {}, tags = new Map(), top = new Set();
+  let pts = null, own = [], hot = new Float32Array(0), goal = new Float32Array(0), when = new Float32Array(0), pos = {}, hue = {}, tags = new Map(), top = new Set();
   const TOP = 10, BOT = -10;
 
   function build(data) {
@@ -419,8 +575,7 @@ async function draw() {
     const g = new THREE.BufferGeometry(), F = (arr, k) => new THREE.Float32BufferAttribute(arr, k);
     g.setAttribute("position", F(P.a, 3)); g.setAttribute("aB", F(P.b, 3)); g.setAttribute("aC", F(P.c, 3)); g.setAttribute("aJit", F(P.jit, 3));
     g.setAttribute("aCol", F(P.col, 3)); g.setAttribute("aMeta", F(P.meta, 3));
-    const was = hot; hot = new Float32Array(own.length); goal = new Float32Array(own.length);
-    hot.fill(was.length ? 0.4 : 1);
+    hot = new Float32Array(own.length); goal = new Float32Array(own.length); when = new Float32Array(own.length);  // 어둡게 시작해 focus()가 정한 만큼 켜진다
     g.setAttribute("aHot", new THREE.BufferAttribute(hot, 1));
     if (pts) { sys.remove(pts); pts.geometry.dispose(); }
     pts = new THREE.Points(g, mat); pts.frustumCulled = false; sys.add(pts);
@@ -441,18 +596,35 @@ async function draw() {
     for (const [id, t] of tags) if (!keep.has(id)) { t.e.remove(); tags.delete(id); }
   }
 
-  // 지금 무엇을 밝힐지: 고른 점이 있으면 그 점의 선, 없으면 지금 장의 선
+  // 지금 무엇을 밝힐지: 고른 점이 있으면 그 점의 선. 없으면 질문 목록에서는 전부 어둡게,
+  // 질문을 따라갈 때는 지금 걸음까지 읽은 것만(이번 걸음에 새로 읽은 것은 하나씩 늦춰서), 전체 보기에서는 전부
   function focus() {
-    const { data, picked } = state, c = state.chapters[state.chapter];
-    if (!data || !c) return;
-    const on = new Set(), every = !picked && !c.kinds;
-    data.links.forEach((l, k) => { if (picked ? l.from === picked || l.to === picked : !c.kinds || c.kinds.includes(l.kind)) { on.add(k); on.add(l.from); on.add(l.to); } });
-    if (picked) on.add(picked); else if (c.ids) c.ids.forEach((id) => on.add(id));
-    for (let k = 0; k < own.length; k++) goal[k] = own[k] === "dust" ? 0.45 : every || on.has(own[k]) ? 1 : 0;
+    const { data, picked, mode } = state;
+    if (!data) return;
+    const on = new Set(), fresh = new Map(), every = !picked && mode === "all", idle = !picked && mode === "list";
+    if (picked) { on.add(picked); data.links.forEach((l, k) => { if (l.from === picked || l.to === picked) { on.add(k); on.add(l.from); on.add(l.to); } }); }
+    else if (mode === "play") {
+      state.beats.slice(0, state.beat).forEach((b) => { b.ids.forEach((x) => on.add(x)); b.links.forEach((x) => on.add(x)); });
+      const cur = state.beats[state.beat];
+      if (cur) {
+        const gap = calm ? 0 : Math.min(260, 1800 / Math.max(1, cur.ids.length));
+        let n = 0;
+        cur.ids.forEach((id) => { if (!on.has(id)) fresh.set(id, n++ * gap); });
+        cur.links.forEach((k) => { if (!on.has(k)) fresh.set(k, n * gap + (calm ? 0 : 200)); });
+        for (const x of fresh.keys()) on.add(x);
+      }
+    }
+    const now = performance.now(), dim = narrow() ? 0.32 : 0.2;  // 폰은 멀리서 보므로 조금 더 밝게
+    for (let k = 0; k < own.length; k++) {
+      goal[k] = own[k] === "dust" ? (idle ? 0.3 : 0.45) : every || on.has(own[k]) ? 1 : idle ? dim : 0.03;
+      when[k] = fresh.has(own[k]) ? now + fresh.get(own[k]) : 0;
+    }
+    const cur = !picked && mode === "play" && state.beats[state.beat];
     for (const [id, t] of tags) {
       const minor = t.type === "event" || t.type === "story" || t.type === "customer" || t.type === "filing" || t.type === "listed";
-      t.want = picked ? on.has(id) : minor ? !!c.kinds && on.has(id) && ((t.type !== "event" && t.type !== "story") || top.has(id)) : every || on.has(id);
+      t.want = every ? !minor || top.has(id) : on.has(id);
       t.e.classList.toggle("on", id === picked);
+      t.e.classList.toggle("now", !!cur && cur.ids.includes(id));
     }
   }
 
@@ -462,7 +634,7 @@ async function draw() {
     renderer.setPixelRatio(Math.min(devicePixelRatio, wide ? 2 : 1.5));
     renderer.setSize(w, h); composer.setSize(w, h);
     camera.aspect = w / h;
-    camera.setViewOffset(w, h, wide ? -w * 0.17 : 0, wide ? 0 : h * (panel.hidden ? 0.17 : 0.26), w, h);  // 덩어리는 오른쪽(폰에서는 위쪽), 글은 왼쪽(아래)
+    camera.setViewOffset(w, h, wide ? -w * 0.17 : 0, wide ? 0 : h * (panel.hidden ? 0.24 : 0.3), w, h);  // 덩어리는 오른쪽(폰에서는 위쪽), 글은 왼쪽(아래)
     camera.updateProjectionMatrix();
     mat.uniforms.uPx.value = (h * renderer.getPixelRatio()) / (2 * Math.tan((camera.fov * Math.PI) / 360));
   }
@@ -496,33 +668,41 @@ async function draw() {
   let frame = 0;
   (function loop() {
     requestAnimationFrame(loop);
-    const t = clock.getElapsedTime(), cs = state.chapters, far = narrow() ? 1.7 : 1;
-    if (!cs.length || !pts) return;
-    const p = Math.min(cs.length - 1, Math.max(0, scrollY / (story.firstElementChild.offsetHeight || innerHeight))), i = Math.floor(p), j = Math.min(i + 1, cs.length - 1);
-    let f = p - i; f = f * f * (3 - 2 * f);
-    enter(Math.round(p));
+    const t = clock.getElapsedTime(), far = narrow() ? 1.7 : 1;
+    if (!pts) return;
     const picked = state.picked && pos[state.picked];
+    const read = !picked && state.mode === "play" && state.beats[state.beat], near = read ? read.ids.filter((id) => pos[id]) : [];
     if (picked) {  // 고른 점 앞으로 다가간다(도는 것은 멈춤)
       A.copy(picked).applyAxisAngle(UP, sys.rotation.y); B.set(A.x, 0, A.z);
       if (B.lengthSq() < 1) B.set(0.4, 0, 1);
       B.normalize().multiplyScalar(15 * far).add(A).setY(A.y + 4);
+    } else if (near.length) {  // 이번 걸음에 읽은 점들의 한가운데로, 흩어진 만큼 물러서서
+      A.set(0, 0, 0); near.forEach((id) => A.add(pos[id])); A.multiplyScalar(1 / near.length);
+      const wide = Math.max(...near.map((id) => pos[id].distanceTo(A))), ys = near.map((id) => pos[id].y), tall = Math.max(...ys) - Math.min(...ys);
+      // 폰에서는 글 위로 남은 높이에 읽은 점이 위아래로 다 들어오게: 높이의 한가운데를 보고, 그만큼 물러선다
+      const room = far > 1 ? (side.parentElement.getBoundingClientRect().top - 57) / innerHeight : 0;
+      if (room > 0) A.y = (Math.max(...ys) + Math.min(...ys)) / 2;
+      A.applyAxisAngle(UP, sys.rotation.y); B.set(A.x, 0, A.z);
+      if (B.lengthSq() < 1) B.set(0.4, 0, 1);
+      B.normalize().multiplyScalar(room > 0 ? Math.min(112, Math.max(30, (tall + 8) / 0.611 / room)) : Math.min(52, 15 + wide * 1.7)).add(A).setY(A.y + 4);
     } else {
-      A.set(...cs[i].aim).lerp(B.set(...cs[j].aim), f);
-      B.set(...cs[i].cam).lerp(v.set(...cs[j].cam), f).sub(A).multiplyScalar(far).add(A).add(v.set(mouse.x * 2.5, -mouse.y * 1.8, 0));
+      A.set(0, 0, 0);
+      B.set(0, 13, 50).multiplyScalar(far).add(v.set(mouse.x * 2.5, -mouse.y * 1.8, 0));
       if (!calm && !drag.on) spin += 0.0008;
     }
     const ease = calm ? 1 : 0.08;  // 움직임 줄이기: 날아가지 않고 바로 그 자리로
     aim.lerp(A, ease); camera.position.lerp(B, ease); camera.lookAt(aim);
     sys.rotation.y = spin + turn;
     if (!calm) mat.uniforms.uT.value = t;
-    for (let k = 0; k < own.length; k++) hot[k] += (goal[k] - hot[k]) * 0.07;
+    const now = performance.now();
+    for (let k = 0; k < own.length; k++) if (now >= when[k]) hot[k] += (goal[k] - hot[k]) * 0.07;
     pts.geometry.attributes.aHot.needsUpdate = true;
     composer.render();
     // 이름표 자리. 겹치면 중요한 것(고른 점 → 연준 → 회사 → 지표 → 사건)만 남긴다
     const placed = [], order = [...tags].sort((a, b) => (b[0] === state.picked) - (a[0] === state.picked) || b[1].rank - a[1].rank);
-    const check = frame++ % 6 === 0, W = document.documentElement.clientWidth, H = innerHeight, bar = document.getElementById("bar").getBoundingClientRect().bottom;
+    const check = frame++ % 6 === 0, W = document.documentElement.clientWidth, H = document.getElementById("strip").getBoundingClientRect().top, bar = document.getElementById("bar").getBoundingClientRect().bottom;
     if (check) {  // 글(또는 패널)이 차지한 자리에는 이름표를 두지 않는다
-      const b = (panel.hidden ? story.children[state.chapter]?.firstElementChild : panel)?.getBoundingClientRect();
+      const b = (panel.hidden ? side : panel).getBoundingClientRect();
       if (b) placed.push([b.left, b.top - 6, b.right + 10, b.bottom]);
       loop.block = placed[0];
     } else if (loop.block) placed.push(loop.block);
@@ -539,54 +719,70 @@ async function draw() {
   return { build, focus: () => { focus(); fit(); } };
 }
 
+// ── 시간 띠 ──
+const edge = (f) => `calc(${f.toFixed(4)} * (100% - 14px) + 7px)`;  // 손잡이 너비만큼 안쪽으로
+function mark(week, note) {
+  slider.value = week;
+  label.style.left = edge(state.weeks ? week / state.weeks : 1);
+  label.textContent = dayOf(week) + (note ? " " + note : week >= state.weeks ? " 오늘" : "");
+}
 async function go(week) {
   const asof = dayOf(week), seq = ++state.seq;
-  slider.value = week;
-  label.replaceChildren(asof + " 기준");
+  mark(week);
   try {
     const data = await load(asof);
     if (seq === state.seq) apply(data);  // 그사이 다른 날짜를 골랐으면 버린다
   } catch (err) {
-    label.replaceChildren(asof + " 기준", el("small", "", "불러오지 못했습니다"));
+    mark(week, "불러오지 못했습니다");
   }
 }
-function stop() { clearTimeout(state.timer); state.timer = null; play.textContent = "재생"; }
+function stop() { clearTimeout(state.timer); state.timer = null; play.textContent = "▶"; play.setAttribute("aria-label", "지난 날부터 오늘까지 재생"); }
 
 async function main() {
   let data;
   try {
-    const r = await fetch("/api/graph");
-    if (!r.ok) throw new Error(r.status);
-    data = await r.json();
+    const [g, a] = await Promise.all([fetch("/api/graph"), fetch("/api/ask").catch(() => null)]);
+    if (!g.ok) throw new Error(g.status);
+    data = await g.json();
+    if (a && a.ok) state.ask = await a.json();  // 질문을 못 받아도 지도는 보인다
   } catch (err) {
-    label.textContent = "불러오지 못했습니다. 잠시 뒤 새로 고쳐 주세요.";
+    side.replaceChildren(el("p", "", "불러오지 못했습니다. 잠시 뒤 새로 고쳐 주세요."));
     return;
   }
   state.last = Date.parse(data.last);
   state.weeks = Math.floor((state.last - Date.parse(data.first)) / (7 * DAY));
   state.cache.set(data.asof, data);
-  slider.max = state.weeks; slider.value = state.weeks;
-  if (!data.nodes.length) { label.textContent = "아직 넣은 자료가 없습니다."; return; }
+  slider.max = state.weeks;
+  mark(state.weeks);
+  const first = state.last - state.weeks * 7 * DAY, years = document.getElementById("years");
+  for (let y = new Date(first).getUTCFullYear() + 1; y <= new Date(state.last).getUTCFullYear(); y++) {
+    const i = el("i"); i.style.left = edge((Date.UTC(y, 0, 1) - first) / (state.last - first || 1));
+    i.append(el("span", "", y)); years.append(i);
+  }
+  if (!data.nodes.length) { side.replaceChildren(el("p", "", "아직 넣은 자료가 없습니다.")); return; }
+  if (!state.ask.items.length) state.mode = "all";
   try { scene = await draw(); } catch (err) {
     // 입체 장면을 못 그리는 기기: 글과 점 목록, 패널만으로 본다
     console.warn(err); scene = null;
     document.getElementById("view").remove();
   }
   apply(data);
-  if (!scene) { const d = story.querySelector("details"); if (d) d.open = true; }
 
   let wait = null;
   slider.addEventListener("input", () => {
     stop();
-    label.replaceChildren(dayOf(+slider.value) + " 기준");
+    mark(+slider.value);
     clearTimeout(wait);
     wait = setTimeout(() => go(+slider.value), 140);
   });
+  const nudge = (d) => { stop(); go(Math.max(0, Math.min(state.weeks, +slider.value + d))); };
+  document.getElementById("prev").addEventListener("click", () => nudge(-1));
+  document.getElementById("next").addEventListener("click", () => nudge(1));
   document.getElementById("now").addEventListener("click", () => { stop(); go(state.weeks); });
   addEventListener("keydown", (ev) => { if (ev.key === "Escape" && !panel.hidden) hide(); });
   play.addEventListener("click", () => {
     if (state.timer) return stop();
-    play.textContent = "멈춤";
+    play.textContent = "■"; play.setAttribute("aria-label", "재생 멈춤");
     let week = +slider.value >= state.weeks ? 0 : +slider.value;
     const tick = async () => {
       week = Math.min(state.weeks, week + 4);  // 네 주씩

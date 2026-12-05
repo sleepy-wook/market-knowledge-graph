@@ -13,6 +13,9 @@ def test_three_pages_and_no_tool_endpoint(db):
     for path in ("/", "/plans", "/market"):
         r = web.get(path)
         assert r.status_code == 200 and "text/html" in r.headers["content-type"] and 'href="/site.css"' in r.text
+        assert '<a class="brand" href="/">출처 지도</a>' in r.text and [
+            r.text.count(f">{m}</a>") for m in ("지도", "매매 기록", "시장")
+        ] == [1, 1, 1]
     assert "text/css" in web.get("/site.css").headers["content-type"]
     assert (
         web.post("/mcp").status_code == 404 and web.post("/api/graph").status_code == 405

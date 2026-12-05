@@ -119,12 +119,11 @@ def test_tools_only_read_the_public_graph(loaded):
     assert not {"qty", "shares", "account", "price"} & set(json.dumps([got, hit]).replace('"', " ").split())
 
 
-def test_public_page_and_api_show_the_latest_day(loaded):
+def test_public_api_shows_the_latest_day(loaded):
     web = TestClient(web_app(os.environ["ONTO_TEST_DSN"]))
     assert web.get("/api/ask").json() == {"day": None, "items": []}
     ask.sync(loaded, script(QUESTION, use("recent_filings", ticker="KLAC", days=60), cite_first_url), TODAY)
-    page = web.get("/ask")
-    assert page.status_code == 200 and 'href="/site.css"' in page.text and 'aria-current="page">질문' in page.text
+    assert web.get("/ask").status_code == 404  # 질문 쪽은 첫 화면에 합쳤다
     body = web.get("/api/ask").json()
     assert body["day"] == "2026-11-20" and [q["question"] for q in body["items"]] == ["KLA는 최근 무엇을 공시했나?"]
     assert web.get("/api/ask?day=2026-11-19").json()["items"] == [] and web.get("/api/ask?day=x").status_code == 400
