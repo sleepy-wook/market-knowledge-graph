@@ -223,3 +223,17 @@ CREATE TABLE IF NOT EXISTS watch (
 	note	text,
 	active	boolean NOT NULL DEFAULT true
 );
+
+-- 마일스톤 10: AI가 매일 묻고 답한 것(공개 화면 /ask). 하루에 소재 번호(n)마다 한 줄, 쌓기만 한다.
+-- steps: 일어난 차례대로 [{"text"} | {"tool", "input", "output"}]. sources: 도구가 돌려준 링크만(코드가 대조)
+CREATE TABLE IF NOT EXISTS ask (
+	day			date NOT NULL,
+	n			smallint NOT NULL,
+	subject		jsonb NOT NULL,
+	question	text NOT NULL,
+	steps		jsonb NOT NULL,
+	answer		text NOT NULL,
+	sources		jsonb NOT NULL,
+	model		text,
+	PRIMARY KEY (day, n)
+);

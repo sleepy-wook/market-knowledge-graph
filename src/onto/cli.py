@@ -1,4 +1,4 @@
-"""명령줄: onto add KLAC [--since 2026-09-01] · onto watch add|remove|list(관심 종목) · onto refresh(관심 종목 전부 받기) · onto flow-sync(지표 · 연준 성명 · 주장) · onto news-sync(바깥 사건) · onto story-sync(이야기 노드) · onto sync-kis(선택 부품: KIS 자동 기록)."""
+"""명령줄: onto add KLAC [--since 2026-09-01] · onto watch add|remove|list(관심 종목) · onto refresh(관심 종목 전부 받기) · onto flow-sync(지표 · 연준 성명 · 주장) · onto news-sync(바깥 사건) · onto story-sync(이야기 노드) · onto ask(AI가 매일 묻고 답한 것) · onto sync-kis(선택 부품: KIS 자동 기록)."""
 
 import argparse
 import os
@@ -32,6 +32,27 @@ def claude_llm(model: str = LLM_MODEL):
     return llm
 
 
+def claude_chat(model: str = JUDGE_MODEL):
+    """도구를 쓰는 대화 한 번(ask.py의 chat). 블록은 dict로 바꿔 돌려준다."""
+    import anthropic
+
+    client = anthropic.Anthropic()
+
+    def chat(system: str | None, messages: list, tools: list) -> dict:
+        extra = ({"system": system} if system else {}) | ({"tools": tools} if tools else {})
+        m = client.messages.create(model=model, max_tokens=2000, messages=messages, **extra)
+        blocks = []
+        for b in m.content:
+            if b.type == "text":
+                blocks.append({"type": "text", "text": b.text})
+            elif b.type == "tool_use":
+                blocks.append({"type": "tool_use", "id": b.id, "name": b.name, "input": b.input})
+        return {"content": blocks, "usage": {"in": m.usage.input_tokens, "out": m.usage.output_tokens}}
+
+    chat.model = model
+    return chat
+
+
 def main(argv: list[str] | None = None) -> None:
     from onto.db import apply_schema, connect
     from onto.ingest import add_company
@@ -47,6 +68,7 @@ def main(argv: list[str] | None = None) -> None:
     wa.add_argument("ticker", nargs="?")
     wa.add_argument("--note")
     sub.add_parser("refresh", help="관심 종목 전부의 새 공시 · 임원 매매를 받는다(KIS 키가 있으면 보유 종목도 관심 종목에 넣는다)")
+    sub.add_parser("ask", help="AI가 오늘의 소재로 묻고 도구를 불러 답한 것을 공개 화면용으로 저장한다(하루 한 번)")
     k = sub.add_parser("sync-kis", help="KIS 잔고 · 체결로 매매 계획의 샀다 · 팔았다를 적는다(KIS 키가 있을 때만)")
     k.add_argument("--dry-run", action="store_true", help="무엇을 적을지만 보여 주고 DB는 그대로 둔다")
     f = sub.add_parser("flow-sync", help="원인 사슬: 지표 값 · 물가 발표 · 연준 성명을 받고 성명에서 주장을 뽑는다")
@@ -130,6 +152,16 @@ def main(argv: list[str] | None = None) -> None:
                 judge=claude_llm(JUDGE_MODEL),
             )
         print(f"{date.today()} story-sync: {stats}")
+        return
+    if args.cmd == "ask":
+        from onto import ask
+
+        if missing := [k for k in ("ONTO_DSN", "ANTHROPIC_API_KEY") if not os.environ.get(k)]:
+            raise SystemExit(f"{', '.join(missing)}가 없다(.env). 값은 출력하지 않는다")
+        with connect(os.environ["ONTO_DSN"]) as conn:
+            apply_schema(conn)
+            stats = ask.sync(conn, claude_chat(), date.today())
+        print(f"{date.today()} ask: {stats}")
         return
     if args.cmd == "watch":
         from onto import ingest, queries

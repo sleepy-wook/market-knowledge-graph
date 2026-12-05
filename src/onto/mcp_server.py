@@ -1,4 +1,4 @@
-"""MCP 서버: 폰 Claude 앱이 부르는 도구(회사 읽기 4개 + 관심 종목 2개 + 매매 계획 3개 + 원인 사슬 3개)와 로그인 없는 공개 화면(/ · /plans · /market).
+"""MCP 서버: 폰 Claude 앱이 부르는 도구(회사 읽기 4개 + 관심 종목 2개 + 매매 계획 3개 + 원인 사슬 3개)와 로그인 없는 공개 화면(/ · /ask · /plans · /market).
 
   claude.ai ──https──▶ (Cloudflare 터널) ──▶ 127.0.0.1:8101 (이 프로세스) ──▶ Postgres
 
@@ -17,7 +17,7 @@ from pathlib import Path
 
 from fastmcp import FastMCP
 
-from onto import flow, graph, plans, queries
+from onto import ask, flow, graph, plans, queries
 from onto.db import connect
 
 HOST = "127.0.0.1"  # 터널(cloudflared)만 붙는다. LAN · Tailscale로 직접 열지 않음
@@ -32,7 +32,7 @@ INSTRUCTIONS = """미국 상장사 지식 그래프(SEC 공시 원문 기반). �
 원인 사슬(flow · add_event · add_claim)은 지표 · 사건과 "출처가 말한 A → B"만 담는다. 선은 출처가 그렇게 말했을 때만 잇고,
 새 개념("금리 인상 기조" 같은 것)을 점으로 만들지 말 것. 기사 본문이나 긴 인용은 넣지 않는다(제목 + 링크)."""
 WEB = Path(__file__).parent / "web"
-PAGES = {"/": "index.html", "/plans": "plans.html", "/market": "market.html", "/site.css": "site.css"}
+PAGES = {"/": "index.html", "/ask": "ask.html", "/plans": "plans.html", "/market": "market.html", "/site.css": "site.css"}
 
 
 def _plain(v):
@@ -222,7 +222,7 @@ def build_server(dsn: str, fetch=None, web: bool = True, **kwargs) -> FastMCP:
 
 
 def _web_handlers(dsn: str) -> list:
-    """공개 화면(로그인 없음): 읽기만. / 흐름 · /plans 계획 · /market 시장, 자료는 /api/graph · /api/plans.
+    """공개 화면(로그인 없음): 읽기만. / 흐름 · /ask 질문 · /plans 계획 · /market 시장, 자료는 /api/graph · /api/ask · /api/plans.
     /api/graph는 그날의 점 · 출처 달린 선 · 점수(?asof=YYYY-MM-DD, 기본 오늘),
     /api/plans의 수량은 비중(%)으로만 나간다(list_plans의 private=False)."""
     from starlette.concurrency import run_in_threadpool
@@ -253,6 +253,7 @@ def _web_handlers(dsn: str) -> list:
     return [
         *((path, page(name)) for path, name in PAGES.items()),
         ("/api/plans", api(lambda conn, request: {"plans": plans.list_plans(conn, "all")})),
+        ("/api/ask", api(lambda conn, request: ask.read(conn, _day(request.query_params.get("day"))))),
         ("/api/graph", api(lambda conn, request: graph.read(conn, _day(request.query_params.get("asof"))))),
     ]
 

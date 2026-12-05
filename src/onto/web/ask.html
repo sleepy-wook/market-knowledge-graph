@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>질문 · Wook stock</title>
+<meta name="description" content="AI가 이 지식 그래프의 도구를 불러 답한 과정. 어떤 도구를 불러 무엇을 받았고 어느 출처로 답했는지 그대로 보입니다.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/site.css">
+<style>
+.day { margin: 18px 0 0; color: var(--dim); font-size: 13px; font-variant-numeric: tabular-nums; }
+.qa { border-top: 1px solid var(--line); margin-top: 22px; }
+.q { border-bottom: 1px solid var(--line); }
+.q > summary { list-style: none; cursor: pointer; padding: 18px 0; display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; align-items: baseline; }
+.q > summary::-webkit-details-marker { display: none; }
+.q > summary .why { grid-column: 1 / -1; color: var(--dim); font-size: 13px; }
+.q > summary h2 { margin: 0; font: 600 20px/1.4 var(--serif); letter-spacing: -.01em; }
+.q > summary .turn { color: var(--gold); font-size: 13px; white-space: nowrap; }
+.q[open] > summary .turn::after { content: "접기"; } .q:not([open]) > summary .turn::after { content: "과정 보기"; }
+.q > summary:hover h2 { color: var(--star); }
+.body { padding: 0 0 26px; max-width: 760px; }
+/* 과정: 왼쪽 금색 줄을 따라 일어난 차례대로 내려간다 */
+ol.trail { list-style: none; margin: 0; padding: 0 0 0 18px; border-left: 1px solid var(--gold); }
+ol.trail > li { position: relative; padding: 0 0 16px; }
+ol.trail > li::before { content: ""; position: absolute; left: -22px; top: 9px; width: 7px; height: 7px; border-radius: 50%; background: var(--gold); }
+.said { color: var(--dim); margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.call { margin: 0; font-size: 14px; }
+.call b { font-weight: 600; }
+.call code { font: 13px/1.5 ui-monospace, Consolas, monospace; color: var(--star); overflow-wrap: anywhere; }
+.got { margin: 6px 0 0; }
+.got > summary { cursor: pointer; color: var(--dim); font-size: 13px; }
+.got pre { margin: 8px 0 0; padding: 12px; background: var(--deep); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto;
+  max-height: 340px; font: 12.5px/1.55 ui-monospace, Consolas, monospace; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.facts { list-style: none; margin: 8px 0 0; padding: 0; }
+.facts li { padding: 6px 0 6px 12px; border-left: 2px solid var(--line); margin: 0 0 6px; font-size: 14px; overflow-wrap: anywhere; }
+.facts .src { color: var(--dim); font-size: 13px; }
+.answer { margin: 6px 0 0; padding: 16px 18px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.answer h3 { margin: 0 0 6px; font: 600 14px/1.3 var(--sans); color: var(--gold); }
+.answer p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.answer ul { margin: 12px 0 0; padding: 0 0 0 18px; font-size: 13px; }
+.answer li { overflow-wrap: anywhere; }
+.empty { color: var(--dim); border: 1px dashed var(--line); border-radius: 10px; padding: 28px; text-align: center; margin-top: 22px; }
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/">Wook stock</a>
+  <nav aria-label="페이지"><a href="/">흐름</a><a href="/ask" aria-current="page">질문</a><a href="/plans">계획</a><a href="/market">시장</a></nav>
+</header>
+<main class="page">
+  <h1>AI가 이 그래프로 답한 과정</h1>
+  <p class="lede">매일 아침 AI가 그날의 소재로 질문을 쓰고, 그래프를 읽는 도구를 직접 불러 답합니다. 질문을 누르면 어떤 도구를 불러 무엇을 받았는지가 차례대로 보입니다.</p>
+  <p class="day" id="day"></p>
+  <div id="app"><p class="empty">불러오는 중</p></div>
+  <footer class="note">
+    <p>소재는 AI가 아니라 숫자로 고릅니다(가장 크게 튄 이야기, 가장 많이 움직인 지표, 공시가 가장 최근인 회사).</p>
+    <p>답에 적힌 출처는 도구가 돌려준 링크와 같은지 코드가 확인한 것만 실립니다. 방문자가 누를 때는 AI를 부르지 않습니다.</p>
+    <p>기사 제목 자료: <a href="https://www.gdeltproject.org/" rel="noopener">GDELT 프로젝트</a>. 개인 기록이며 투자 권유가 아닙니다.</p>
+  </footer>
+</main>
+<script>
+"use strict";
+const TOOL = { find: "점 찾기", node: "점과 선 읽기", recent_filings: "최근 공시 읽기" };
+
+// 화면에 넣는 글은 모두 textContent로(AI가 쓴 글과 기사 제목을 HTML로 해석하지 않는다)
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+function link(url, text) {
+  const a = el("a", "", text || url);
+  if (/^https?:\/\//.test(url)) { a.href = url; a.rel = "noopener"; a.target = "_blank"; }
+  return a;
+}
+const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return u; } };
+
+// 도구가 돌려준 것 가운데 사람이 읽을 사실(인용문 · 제목 · 공시)을 몇 줄로 추린다. 전체는 아래 '받은 것 그대로'에 있다
+function facts(out) {
+  const rows = [];
+  const push = (text, url, src) => { if (text) rows.push({ text, url, src }); };
+  if (Array.isArray(out)) {
+    for (const r of out) {
+      if (r.form) push(`${r.filed} ${r.form}${r.items && r.items.length ? " (" + r.items.join(", ") + ")" : ""}`, r.url, "SEC");
+      else if (r.label) push(`${r.label}${r.date ? " · " + r.date : ""}`, null, r.type);
+    }
+  } else if (out && out.node) {
+    for (const x of out.node.lines || []) push(`${x.day} ${x.title || x.headline}`, x.url, x.source);
+    for (const x of out.links || []) push(`${x.other_label}: ${x.quote || "(인용문 없음)"}`, x.url, `${x.source || ""} ${x.stated || ""}`.trim());
+  } else if (out && out.error) push(out.error);
+  return rows.slice(0, 6);
+}
+
+function step(s) {
+  const li = el("li");
+  if (s.text) { li.append(el("p", "said", s.text)); return li; }
+  const call = el("p", "call");
+  call.append(el("b", "", TOOL[s.tool] || s.tool), " ", el("code", "", `${s.tool}(${JSON.stringify(s.input)})`));
+  li.append(call);
+  const rows = facts(s.output);
+  if (rows.length) {
+    const ul = el("ul", "facts");
+    for (const r of rows) {
+      const item = el("li", "", r.text);
+      if (r.url || r.src) {
+        const src = el("div", "src");
+        if (r.url) src.append(link(r.url, r.src || host(r.url))); else src.append(r.src);
+        item.append(src);
+      }
+      ul.append(item);
+    }
+    li.append(ul);
+  }
+  const got = el("details", "got");
+  got.append(el("summary", "", "받은 것 그대로 보기"), el("pre", "", JSON.stringify(s.output, null, 1)));
+  li.append(got);
+  return li;
+}
+
+function item(q, open) {
+  const d = el("details", "q");
+  d.open = open;
+  const sum = el("summary");
+  sum.append(el("span", "why", `${q.subject.why}: ${q.subject.label}`), el("h2", "", q.question), el("span", "turn"));
+  d.append(sum);
+  const body = el("div", "body");
+  const trail = el("ol", "trail");
+  q.steps.forEach((s) => trail.append(step(s)));
+  const last = el("li");
+  const ans = el("div", "answer");
+  ans.append(el("h3", "", "답"), el("p", "", q.answer));
+  const src = el("ul");
+  q.sources.forEach((u) => { const li = el("li"); li.append(link(u, host(u) + new URL(u).pathname.slice(0, 60))); src.append(li); });
+  ans.append(src);
+  last.append(ans);
+  trail.append(last);
+  body.append(trail);
+  d.append(body);
+  return d;
+}
+
+async function main() {
+  const app = document.getElementById("app");
+  let data;
+  try {
+    const r = await fetch("/api/ask");
+    if (!r.ok) throw new Error(r.status);
+    data = await r.json();
+  } catch (err) {
+    app.replaceChildren(el("p", "empty", "질문을 불러오지 못했습니다. 잠시 뒤 새로 고쳐 주세요."));
+    return;
+  }
+  if (!data.items.length) { app.replaceChildren(el("p", "empty", "아직 만들어 둔 질문이 없습니다. 매일 아침 한 번 만듭니다.")); return; }
+  const calls = data.items.reduce((n, q) => n + q.steps.filter((s) => s.tool).length, 0);
+  document.getElementById("day").textContent = `${data.day}에 만든 질문 ${data.items.length}개, 도구 호출 ${calls}번 (${data.items[0].model || "AI"})`;
+  const box = el("div", "qa");
+  data.items.forEach((q, i) => box.append(item(q, i === 0)));
+  app.replaceChildren(box);
+}
+main();
+</script>
+</body>
+</html>
