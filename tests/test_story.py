@@ -261,8 +261,8 @@ def test_8b_a_story_is_tied_to_an_indicator_only_by_its_own_words(db):
     assert story_links(db, day(5)) == [] and story_links(db, day(6) + timedelta(days=30)) == []
 
 
-def test_8b_a_story_is_tied_to_its_company_only_when_the_graph_has_that_company(db):
-    """8-나 4: 이야기에 붙은 회사 둘 중 공시를 받은 회사(그래프의 점)로만 선이 생긴다."""
+def test_8b_a_story_is_tied_to_its_company_and_an_unfiled_one_stands_as_a_small_dot(db):
+    """8-나 4: 이야기에 붙은 회사가 공시를 받은 회사면 그 점으로, 아니면 이야기가 살아 있는 동안만 서는 작은 점(listed)으로 잇는다."""
     names = {"coreweave": (1769628, "CRWV"), "sofi": (1818874, "SOFI")}
     db.execute(
         "INSERT INTO company VALUES (1769628, 'CRWV', 'CoreWeave, Inc.'), (1818874, 'SOFI', 'SoFi Technologies');"
@@ -270,4 +270,9 @@ def test_8b_a_story_is_tied_to_its_company_only_when_the_graph_has_that_company(
         "INSERT INTO filing_company (accession, cik) VALUES ('0000000000-26-000009', 1769628)"
     )
     story.sync(db, Feed({6: titles("Coreweave", 15) + titles("Sofi", 15)}), fake_llm(), day(7), since=D0, names=names)
-    assert story_links(db, day(6)) == [("company:1769628", "CRWV", "Coreweave", "https://")]
+    assert story_links(db, day(6)) == [
+        ("company:1769628", "CRWV", "Coreweave", "https://"),
+        ("listed:1818874", "SOFI", "Sofi xsof", "https://"),
+    ]
+    listed = lambda asof: [(n["id"], n["label"]) for n in graph.read(db, asof, today=date(2026, 12, 31))["nodes"] if n["type"] == "listed"]
+    assert listed(day(6)) == [("listed:1818874", "SOFI")] and listed(day(6) + timedelta(days=30)) == []

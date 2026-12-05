@@ -104,7 +104,7 @@ html.picked #story { visibility: hidden; }
 <script type="importmap">{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 <script type="module">
 const NS = "http://www.w3.org/2000/svg", DAY = 864e5;
-const TYPE = { indicator: "#f4e9c9", fed: "#ffd77a", event: "#ff9b80", company: "#a9c8ff", customer: "#9fb0cf", filing: "#c9a3e0", story: "#7fe3c4" };
+const TYPE = { indicator: "#f4e9c9", fed: "#ffd77a", event: "#ff9b80", company: "#a9c8ff", listed: "#7f9fd6", customer: "#9fb0cf", filing: "#c9a3e0", story: "#7fe3c4" };
 const HUES = ["#ff6b4a", "#ffa53c", "#ffd84a", "#6aa9ff", "#58d8ea", "#4fd9a6", "#b693ff", "#ff86c4"];  // 지표마다 한 색: 흐르는 점이 어느 지표에서 왔는지 보이게
 // 선의 세기: 문서가 얼마나 직접 말했나(AI가 고르고, 근거 문장이 원문에 있어야 받는다)
 const STRENGTH = { 3: "직접 원인이라고 말함", 2: "여러 원인 중 하나라고 말함", 1: "언급만 함" };
@@ -185,7 +185,7 @@ function linkItem(l, me) {
   li.append(el("span", "meta", l.from === me ? "여기서 나가는 선" : "여기로 들어오는 선"), jump(other, state.byId.get(other).label));
   const how = l.kind === "customer" ? `${l.fiscal_year} 회계연도 매출 비중, 공시 표현 "${l.share || "큰 고객"}"`
     : l.kind === "filing" ? "이 회사가 낸 공시"
-    : l.kind === "story" ? (l.to.startsWith("company:") ? `제목에 이 회사 이름이 나온 이야기 (${l.match})` : `이야기의 낱말 "${l.match}"가 이 지표를 가리킵니다`)
+    : l.kind === "story" ? (/^(company|listed):/.test(l.to) ? `제목에 이 회사 이름이 나온 이야기 (${l.match})` : `이야기의 낱말 "${l.match}"가 이 지표를 가리킵니다`)
     : (l.kind === "exposure" ? EXPOSED : STRENGTH)[l.strength] + ` (세기 ${l.strength})`;
   li.append(el("span", "meta", `${sayer(l)}, ${l.stated}: ${how}`));
   if (l.quote) li.append(el("blockquote", "", l.quote));
@@ -228,6 +228,8 @@ function show(id) {
     const p = el("p", "sub");
     p.append("경제 매체 기사 제목을 세어 평소보다 튄 낱말을 묶은 것입니다. 한 줄은 AI가 제목을 우리말로 옮겼고, 크기는 건수로만 정합니다. 제목 자료: ", source(n.url, "GDELT 프로젝트"));
     body.push(p);
+  } else if (n.type === "listed") {
+    body.push(el("p", "sub", "기사 제목에 이름이 나온 상장사입니다. SEC 회사 목록의 이름과 낱말이 같아서 붙였고, 이 회사의 공시는 받지 않았습니다. 이야기가 사라지면 이 점도 사라집니다."));
   } else if (n.type === "filing") {
     body.push(el("p", "sub", `회사 공시 속보(8-K), ${n.date}`));
     const p = el("p", "sub"); p.append(source(n.url, "SEC 원문 보기")); body.push(p);
@@ -389,6 +391,7 @@ async function draw() {
       pos[l.from] = at(l.kind === "customer" ? 6.2 : 11.2, ang[l.to] + (k - 2.5) * 0.3, BOT - (l.kind === "customer" ? 2.6 : 1.4));
     }
     types("story").sort((a, b) => b.size - a.size).forEach((n, i) => { pos[n.id] = at(1.2 + Math.sqrt(i) * 1.7, i * 2.4, TOP + 2.4 + (rnd(i + 40) - 0.5) * 0.8); });  // 위 원반 한가운데, 큰 것이 안쪽
+    links.forEach((l, k) => { if (l.to.startsWith("listed:") && !pos[l.to] && pos[l.from]) pos[l.to] = pos[l.from].clone().add(V(Math.cos(k * 2.4) * 1.1, -1.3, Math.sin(k * 2.4) * 1.1)); });  // 공시 없는 상장사는 자기 이야기 바로 아래
     nodes.forEach((n, i) => { if (!pos[n.id]) pos[n.id] = at(14, rnd(i + 20) * 6.283, (rnd(i + 30) - 0.5) * 6); });  // 자리가 안 정해진 점은 바깥에
 
     const P = { a: [], b: [], c: [], jit: [], col: [], meta: [] }, color = new THREE.Color(); own = [];
@@ -447,7 +450,7 @@ async function draw() {
     if (picked) on.add(picked); else if (c.ids) c.ids.forEach((id) => on.add(id));
     for (let k = 0; k < own.length; k++) goal[k] = own[k] === "dust" ? 0.45 : every || on.has(own[k]) ? 1 : 0;
     for (const [id, t] of tags) {
-      const minor = t.type === "event" || t.type === "story" || t.type === "customer" || t.type === "filing";
+      const minor = t.type === "event" || t.type === "story" || t.type === "customer" || t.type === "filing" || t.type === "listed";
       t.want = picked ? on.has(id) : minor ? !!c.kinds && on.has(id) && ((t.type !== "event" && t.type !== "story") || top.has(id)) : every || on.has(id);
       t.e.classList.toggle("on", id === picked);
     }

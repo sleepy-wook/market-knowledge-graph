@@ -72,7 +72,7 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
     """asof(기본: 오늘)의 그래프.
     {"asof", "first", "last", "nodes": [{"id", "type", "label", "score", "parts": {"links", "move", "recent"}, ...}],
      "links": [{"from", "to", "kind", "strength", "pull"(세기 × 흐림), "stated", "quote", "verified", "source", "url"}]}
-    type: indicator · fed · event · company · customer · filing(8-K) · story(낱말 묶음: size · n · base · tickers · spark · lines).
+    type: indicator · fed · event · company · listed(이야기 제목에 이름이 나온 상장사. 공시는 받지 않았다) · customer · filing(8-K) · story(낱말 묶음: size · n · base · tickers · spark · lines).
     kind: fed(성명) · article(기사 · 사건 목록) · customer · exposure(10-K) · filing(이 회사의 공시)
           · story(이야기의 낱말이 지표 이름이거나 이야기에 붙은 회사가 그래프의 회사. "match"에 그 낱말 · 티커).
     수량 · 금액 · 계좌는 나가지 않는다(계획은 '계획 있는 종목' 표시만)."""
@@ -177,15 +177,19 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
         if ref not in tied and nodes[ref]["date"] <= asof - timedelta(days=LOOSE_DAYS):
             del nodes[ref]
 
-    # 선: 이야기. 낱말이 지표의 이름이거나, 제목에 이름이 나온 회사가 그래프의 회사일 때만. 인용문은 그 낱말이 든 제목(없으면 마지막 줄)
+    # 선: 이야기. 낱말이 지표의 이름이거나, 제목에 이름이 나온 회사일 때만. 인용문은 그 낱말이 든 제목(없으면 마지막 줄).
+    # 그래프에 없는 회사(공시를 받지 않은 상장사)는 그 이야기가 살아 있는 동안만 작은 점(listed)으로 선다
     for s in stories:
         ref = f"story:{s['id']}"
         ends = [(to, sorted(words & set(s["terms"]))) for to, words in STORY_WORDS.items()]
-        ends += [(f"company:{cik}", [ticker]) for cik, ticker in zip(s["ciks"], s["tickers"], strict=True)]
+        for cik, ticker in zip(s["ciks"], s["tickers"], strict=True):
+            to = f"company:{cik}" if f"company:{cik}" in nodes else f"listed:{cik}"
+            nodes.setdefault(to, {"type": "listed", "label": ticker})
+            ends.append((to, [ticker]))
         for to, match in ends:
             if not match or not end(to):
                 continue
-            said = match if to in STORY_WORDS else [nodes[to]["name"].split()[0].lower()]
+            said = match if to in STORY_WORDS else [nodes[to].get("name", s["lead"]).split()[0].lower()]
             x = ([x for x in s["lines"] if any(w in x["headline"].lower() for w in said)] or s["lines"])[-1]
             link(ref, to, "story", 1, 1, x["day"], x["headline"], True, x["source"], x["url"], match=match[0])
 
