@@ -26,6 +26,15 @@ FILING_DAYS = 90  # 회사 공시 속보(8-K)가 남는 기간
 FILING_ITEMS = {"2.02": "실적 발표", "2.01": "인수 · 매각", "1.01": "중요 계약", "5.02": "임원 교체"}
 FILING_SKIP = {"5.07", "9.01"}
 _EVER = date(1900, 1, 1)
+# 이야기의 낱말이 이 낱말과 같으면 그 점으로 선을 긋는다(AI 없이). jobs · rates · energy처럼 혼자서는 흔한 낱말은 넣지 않는다
+STORY_WORDS = {
+    "series:cpi": {"cpi", "us cpi", "core cpi", "inflation", "consumer prices"},
+    "series:brent": {"brent", "brent crude", "oil prices", "oil price", "crude oil"},
+    "series:y10": {"year treasury", "treasury yield", "treasury yields"},
+    "fed": {"fed", "federal reserve", "fomc", "fed hikes", "fed cuts", "rate hike", "rate cut"},
+    "series:unrate": {"jobs report", "payrolls", "unemployment", "jobless claims"},
+    "series:dollar": {"dollar index", "dxy"},
+}
 
 
 def _value(points: list, d: date):
@@ -64,7 +73,8 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
     {"asof", "first", "last", "nodes": [{"id", "type", "label", "score", "parts": {"links", "move", "recent"}, ...}],
      "links": [{"from", "to", "kind", "strength", "pull"(세기 × 흐림), "stated", "quote", "verified", "source", "url"}]}
     type: indicator · fed · event · company · customer · filing(8-K) · story(낱말 묶음: size · n · base · tickers · spark · lines).
-    kind: fed(성명) · article(기사 · 사건 목록) · customer · exposure(10-K) · filing(이 회사의 공시).
+    kind: fed(성명) · article(기사 · 사건 목록) · customer · exposure(10-K) · filing(이 회사의 공시)
+          · story(이야기의 낱말이 지표 이름이거나 이야기에 붙은 회사가 그래프의 회사. "match"에 그 낱말 · 티커).
     수량 · 금액 · 계좌는 나가지 않는다(계획은 '계획 있는 종목' 표시만)."""
     today = today or date.today()
     asof = min(asof or today, today)
@@ -103,7 +113,8 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
             own[ref] = e["happened"]
 
     # 점: 이야기(story.py). 이름은 첫 줄, 날짜는 생긴 날. 크기 · 살아 있음은 그날까지 센 건수로 계산한 것
-    for s in story.read(conn, asof):
+    stories = story.read(conn, asof)
+    for s in stories:
         ref = f"story:{s['id']}"
         nodes[ref] = {"type": "story", "label": s["lines"][0]["title"], "date": s["opened"], "size": s["size"],
                       "n": s["n"], "base": s["base"], "tickers": s["tickers"], "spark": s["spark"], "lines": s["lines"],
@@ -165,6 +176,18 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
     for ref in [r for r, n in nodes.items() if n["type"] == "event"]:
         if ref not in tied and nodes[ref]["date"] <= asof - timedelta(days=LOOSE_DAYS):
             del nodes[ref]
+
+    # 선: 이야기. 낱말이 지표의 이름이거나, 제목에 이름이 나온 회사가 그래프의 회사일 때만. 인용문은 그 낱말이 든 제목(없으면 마지막 줄)
+    for s in stories:
+        ref = f"story:{s['id']}"
+        ends = [(to, sorted(words & set(s["terms"]))) for to, words in STORY_WORDS.items()]
+        ends += [(f"company:{cik}", [ticker]) for cik, ticker in zip(s["ciks"], s["tickers"], strict=True)]
+        for to, match in ends:
+            if not match or not end(to):
+                continue
+            said = match if to in STORY_WORDS else [nodes[to]["name"].split()[0].lower()]
+            x = ([x for x in s["lines"] if any(w in x["headline"].lower() for w in said)] or s["lines"])[-1]
+            link(ref, to, "story", 1, 1, x["day"], x["headline"], True, x["source"], x["url"], match=match[0])
 
     # 선: 10-K. 회사마다 그날 기준 가장 최근 10-K에서 뽑은 것만
     for table in ("relation", "exposure"):

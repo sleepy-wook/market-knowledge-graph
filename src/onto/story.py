@@ -463,7 +463,7 @@ def sync(conn, read, llm, today: date, since: date = START, names: dict | None =
 def read(conn, asof: date) -> list[dict]:
     """asof에 살아 있는 이야기들(그래프의 점이 된다). 모든 값은 그날까지 적힌 것만으로 계산한다.
     [{"id", "lead", "terms", "opened", "hot", "base", "n"(마지막으로 센 날의 건수), "size"(n ÷ (base + 1)),
-      "tickers"(묶인 낱말 중 상장사), "spark": [[날, 건수]], "lines": [{"day", "title", "headline", "source", "url", "n", "p"}]}]"""
+      "tickers" · "ciks"(묶인 낱말 중 상장사), "spark": [[날, 건수]], "lines": [{"day", "title", "headline", "source", "url", "n", "p"}]}]"""
     last = conn.execute("SELECT max(day) AS d FROM term_day WHERE day <= %s", (asof,)).fetchone()["d"]
     out = []
     for s in alive(conn, asof):
@@ -478,6 +478,7 @@ def read(conn, asof: date) -> list[dict]:
         ).fetchall()
         out.append({"id": s["id"], "lead": s["lead"], "terms": s["terms"], "opened": s["opened"], "hot": s["hot"],
                     "base": s["base"], "n": now, "size": round(now / (s["base"] + 1), 2), "tickers": s["tickers"],
+                    "ciks": s["ciks"],
                     "spark": [[r["day"], r["n"]] for r in spark],
                     "lines": [{**r, "p": None if r["p"] is None else float(r["p"])} for r in lines]})  # fmt: skip
     return out

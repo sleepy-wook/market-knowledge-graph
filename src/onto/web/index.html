@@ -184,10 +184,13 @@ function linkItem(l, me) {
   const other = l.from === me ? l.to : l.from, li = el("li");
   li.append(el("span", "meta", l.from === me ? "여기서 나가는 선" : "여기로 들어오는 선"), jump(other, state.byId.get(other).label));
   const how = l.kind === "customer" ? `${l.fiscal_year} 회계연도 매출 비중, 공시 표현 "${l.share || "큰 고객"}"`
-    : l.kind === "filing" ? "이 회사가 낸 공시" : (l.kind === "exposure" ? EXPOSED : STRENGTH)[l.strength] + ` (세기 ${l.strength})`;
+    : l.kind === "filing" ? "이 회사가 낸 공시"
+    : l.kind === "story" ? (l.to.startsWith("company:") ? `제목에 이 회사 이름이 나온 이야기 (${l.match})` : `이야기의 낱말 "${l.match}"가 이 지표를 가리킵니다`)
+    : (l.kind === "exposure" ? EXPOSED : STRENGTH)[l.strength] + ` (세기 ${l.strength})`;
   li.append(el("span", "meta", `${sayer(l)}, ${l.stated}: ${how}`));
   if (l.quote) li.append(el("blockquote", "", l.quote));
-  if (l.kind !== "filing") li.append(el("span", "meta", l.verified ? "인용문이 원문에 그대로 있는 것을 확인했습니다." : "손으로 넣은 연결입니다. 원문과 대조하지 않았습니다."));
+  if (l.kind === "story") li.append(el("span", "meta", "기사 제목 그대로입니다. 낱말이 같아서 이은 선이고, AI가 판단한 것이 아닙니다."));
+  else if (l.kind !== "filing") li.append(el("span", "meta", l.verified ? "인용문이 원문에 그대로 있는 것을 확인했습니다." : "손으로 넣은 연결입니다. 원문과 대조하지 않았습니다."));
   li.append(source(l.url, (l.kind === "fed" ? "연준" : l.source) + " 원문 보기"));
   return li;
 }
@@ -271,9 +274,9 @@ function chaptersOf(data) {
       count: `점 ${data.nodes.length}개, 출처 있는 선 ${data.links.length}개`, names: true },
     { kinds: ["article"], cam: [15, 17, 22], aim: [0, 6.5, 0], eyebrow: "위에서 허리로", title: "사건이 지표를 말할 때만 흘러내립니다",
       text: [`사건 ${data.nodes.filter((n) => n.type === "event").length}건 가운데 지표를 직접 말한 줄만 이었습니다.`] },
-    { kinds: [], ids: stories.map((n) => n.id), cam: [-13, 21, 19], aim: [0, 10.5, 0], eyebrow: "맨 위 한가운데", title: "기사 제목에서 평소보다 튄 이야기",
-      text: ["경제 매체 제목에 갑자기 많이 나온 낱말을 묶었습니다. 기사가 잦아들면 작아지다 사라집니다. 아직 지표나 회사와 잇지 않았습니다."],
-      count: `이야기 ${stories.length}개`, credit: true },
+    { kinds: ["story"], ids: stories.map((n) => n.id), cam: [-13, 21, 19], aim: [0, 10.5, 0], eyebrow: "맨 위 한가운데", title: "기사 제목에서 평소보다 튄 이야기",
+      text: ["경제 매체 제목에 갑자기 많이 나온 낱말을 묶었습니다. 기사가 잦아들면 작아지다 사라집니다. 낱말이 지표 이름이거나 보유 종목 이름일 때만 선을 긋습니다."],
+      count: `이야기 ${stories.length}개, 선 ${of(data, "story").length}줄`, credit: true },
     { kinds: ["fed"], cam: [10, 9, 17], aim: [0, 0, 0], eyebrow: "허리 한가운데", title: fed ? fed.title : "연준",
       text: ["연준 성명이 이름을 부른 지표만 가운데로 이어집니다."] },
     { kinds: ["exposure"], cam: [-17, -3, 25], aim: [0, -5, 0], eyebrow: "허리에서 아래로", title: "회사가 스스로 적은 위험",

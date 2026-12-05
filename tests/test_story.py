@@ -243,3 +243,31 @@ def test_8_a_word_that_is_a_listed_company_tags_the_story(db):
     story.sync(db, feed, fake_llm(), day(7), since=D0, names=names)
     found = {s["terms"][0]: (s["ciks"], s["tickers"]) for s in stories(db)}
     assert found == {"coreweave": ([1769628], ["CRWV"]), "price": ([], [])}
+
+
+def story_links(db, asof: date) -> list[tuple]:
+    g = graph.read(db, asof, today=date(2026, 12, 31))
+    return [(x["to"], x["match"], x["quote"][:9], x["url"][:8]) for x in g["links"] if x["kind"] == "story"]
+
+
+def test_8b_a_story_is_tied_to_an_indicator_only_by_its_own_words(db):
+    """8-나 2 · 3 · 5: 'brent' 이야기는 브렌트유로 선이 생기고(인용문은 그 낱말이 든 제목), 'coreweave' 이야기는 선이 없다."""
+    db.execute(
+        "INSERT INTO series (id, name, unit, source, url) VALUES ('brent', '브렌트유', '달러', 'EIA', 'https://x');"
+        "INSERT INTO observation (series_id, period, value, known) VALUES ('brent', '2026-09-01', 72, '2026-09-01')"
+    )
+    story.sync(db, Feed({6: titles("Brent", 15) + titles("Coreweave", 15)}), fake_llm(), day(7), since=D0)
+    assert story_links(db, day(6)) == [("series:brent", "brent", "Brent xbr", "https://")]
+    assert story_links(db, day(5)) == [] and story_links(db, day(6) + timedelta(days=30)) == []
+
+
+def test_8b_a_story_is_tied_to_its_company_only_when_the_graph_has_that_company(db):
+    """8-나 4: 이야기에 붙은 회사 둘 중 공시를 받은 회사(그래프의 점)로만 선이 생긴다."""
+    names = {"coreweave": (1769628, "CRWV"), "sofi": (1818874, "SOFI")}
+    db.execute(
+        "INSERT INTO company VALUES (1769628, 'CRWV', 'CoreWeave, Inc.'), (1818874, 'SOFI', 'SoFi Technologies');"
+        "INSERT INTO filing (accession, form, filed, document) VALUES ('0000000000-26-000009', '10-K', '2026-03-01', 'a.htm');"
+        "INSERT INTO filing_company (accession, cik) VALUES ('0000000000-26-000009', 1769628)"
+    )
+    story.sync(db, Feed({6: titles("Coreweave", 15) + titles("Sofi", 15)}), fake_llm(), day(7), since=D0, names=names)
+    assert story_links(db, day(6)) == [("company:1769628", "CRWV", "Coreweave", "https://")]
