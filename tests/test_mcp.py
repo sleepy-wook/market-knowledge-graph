@@ -107,13 +107,17 @@ def holding(db, fake_fetch):
 
     db.execute(  # 지표는 원래 flow-sync가 넣는다. 영향 선은 있는 지표로만 생긴다
         "INSERT INTO series (id, name, unit, source, url) VALUES "
-        "('policy', '기준금리 상단', '%', '연준', 'https://fred.stlouisfed.org/series/DFEDTARU')"
+        "('policy', '기준금리 상단', '%', '연준', 'https://fred.stlouisfed.org/series/DFEDTARU'), "
+        "('cpi', '소비자물가', '전년 대비 %', 'BLS', 'https://fred.stlouisfed.org/series/CPIAUCSL')"
     )
     add_company(db, "KLAC", fake_fetch, make_llm("customers_good"), date(2026, 11, 1))
     plans.set_plan(db, 319201, entry=820, stop=750, target=1000, reason="AI 장비 수요가 이어진다", on=date(2026, 10, 1))
     db.execute(
         "INSERT INTO observation (series_id, period, value, known) VALUES "
-        "('policy', '2026-09-17', 3.75, '2026-09-17'), ('policy', '2026-10-29', 4.00, '2026-10-29')"
+        "('policy', '2026-09-17', 3.75, '2026-09-17'), ('policy', '2026-10-29', 4.00, '2026-10-29'), "
+        # 물가는 지수로 쌓이고 화면에는 전년 대비 %로 보인다: 8월 +4.0%(09-11 발표), 10월 +5.0%(11-10 발표)
+        "('cpi', '2025-08-01', 290, '2025-09-11'), ('cpi', '2025-10-01', 300, '2025-11-13'), "
+        "('cpi', '2026-08-01', 301.6, '2026-09-11'), ('cpi', '2026-10-01', 315, '2026-11-10')"
     )
     db.commit()
     return db
@@ -150,6 +154,8 @@ def test_check_holdings_lays_facts_since_the_plan_beside_the_price(holding):
         "0.25",
     ) and "rising interest rates" in rates["quote"]
     assert rates["url"].endswith("klac-20260630.htm")
+    prices = next(e for e in klac["exposures"] if e["indicator"] == "소비자물가")  # 지수가 아니라 화면에 보이는 % 끼리
+    assert (prices["then"], prices["now"], prices["change"]) == ("4.0", "5.0", "1.00")
     # 그래프에 없는 잔고 종목은 알린다. 수량은 나가지 않는다
     assert zzzz["in_graph"] is False and "ZZZZ" in got["note"]
     assert not _keys(got) & {"qty", "shares", "amount", "account"}

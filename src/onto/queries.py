@@ -156,12 +156,14 @@ def _pct(a, b) -> str | None:
     return str(round((Decimal(a) / Decimal(b) - 1) * 100, 1) + 0)  # + 0: -0.0을 0.0으로
 
 
-def _value_at(conn, series_id: str, d: date):
-    r = conn.execute(
-        "SELECT value FROM observation WHERE series_id = %s AND known <= %s ORDER BY known DESC, period DESC LIMIT 1",
-        (series_id, d),
-    ).fetchone()
-    return r["value"] if r else None
+def _value_at(points: list, d: date):
+    """d까지 알려진 마지막 값. points: flow.read의 [알려진 날, 화면에 보이는 값](물가는 전년 대비 %로 바꾼 값)."""
+    v = None
+    for known, value in points:
+        if known > d:
+            break
+        v = value
+    return v
 
 
 def check(conn, today: date, held: dict | None = None, days: int = 30) -> list[dict]:
@@ -172,11 +174,13 @@ def check(conn, today: date, held: dict | None = None, days: int = 30) -> list[d
          "price": {"now", "avg", "vs_avg_pct", "to_stop_pct", "to_target_pct"}(아는 것만),
          "filings"(8-K · 10-Q · 10-K), "stories"(제목에 이 회사 이름이 나온 이야기 줄), "fed"(그 사이 연준 결정),
          "exposures"(최근 10-K가 영향받는다고 쓴 지표: 인용문 · 기준일 값 · 지금 값 · 변화), "last_earnings"(마지막 8-K 2.02 날)}"""
+    from onto.flow import read as flow_read
     from onto.plans import list_plans
 
     held = {k.upper(): v for k, v in (held or {}).items()}
     plans = {p["ticker"].upper(): p for p in list_plans(conn, "open") if p["ticker"]}
     fed = conn.execute("SELECT happened, title, url FROM event WHERE kind = 'fomc' ORDER BY happened DESC").fetchall()
+    shown = {s["id"]: s["points"] for s in flow_read(conn, today, since=date(1900, 1, 1))["series"]}
     out = []
     for t in sorted(set(plans) | set(held)):
         p, h = plans.get(t), held.get(t) or {}
@@ -216,11 +220,12 @@ def check(conn, today: date, held: dict | None = None, days: int = 30) -> list[d
                 """,
                 (c["cik"], c["cik"]),
             ).fetchall():
-                then, cur = _value_at(conn, e["series_id"], since), _value_at(conn, e["series_id"], today)
+                pts = shown.get(e["series_id"], [])
+                then, cur = _value_at(pts, since), _value_at(pts, today)
                 row["exposures"].append({
                     "indicator": e["name"], "unit": e["unit"], "strength": e["strength"], "quote": e["quote"],
                     "said": e["filed"], "url": archive_url(c["cik"], e["accession"], e["document"]),
-                    "then": then, "now": cur, "change": None if then is None or cur is None else cur - then,
+                    "then": then, "now": cur, "change": None if then is None or cur is None else round(cur - then, 2),
                 })  # fmt: skip
         out.append(row)
     return out
