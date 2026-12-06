@@ -191,7 +191,7 @@ CREATE TABLE IF NOT EXISTS term_day (
 );
 CREATE INDEX IF NOT EXISTS term_day_day ON term_day (day);
 -- 이야기: 튄 낱말 묶음 하나. lead 대표 낱말(건수를 따라가는 낱말), base 생기기 전 9일의 최대 건수(고정: 살려 둘지를 이 값과 비교한다)
--- 크기 · 사라짐은 적지 않는다(term_day로 그날그날 계산). ciks · tickers: 묶인 낱말 중 SEC 상장사 이름인 것(없으면 빈 줄)
+-- 크기 · 사라짐은 적지 않는다(term_day로 그날그날 계산). ciks · tickers: 묶인 낱말이 SEC 상장사 이름이거나 그날 제목의 절반 이상에 이름이 나온 상장사(없으면 빈 줄)
 CREATE TABLE IF NOT EXISTS story (
 	id		bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	lead	text NOT NULL,

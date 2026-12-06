@@ -237,12 +237,24 @@ def test_8_a_word_that_is_a_listed_company_tags_the_story(db):
         "0": {"cik_str": 1769628, "ticker": "CRWV", "title": "CoreWeave, Inc."},
         "1": {"cik_str": 27419, "ticker": "TGT", "title": "TARGET CORP"},
         "2": {"cik_str": 70858, "ticker": "BAC", "title": "BANK OF AMERICA CORP /DE/"},
+        "3": {"cik_str": 1120193, "ticker": "NDAQ", "title": "NASDAQ, INC."},
     })  # fmt: skip
-    assert names == {"coreweave": (1769628, "CRWV"), "target": (27419, "TGT")}  # 세 낱말 이름은 맞추지 않는다
+    # 세 낱말 이름은 맞추지 않는다. nasdaq은 제목에서 거래소 표시("NASDAQ:CRWV")로 쓰여서 뺀다
+    assert names == {"coreweave": (1769628, "CRWV"), "target": (27419, "TGT")}
     feed = Feed({6: titles("Coreweave", 15) + titles("price target", 15)})  # 소문자 target은 회사가 아니다
     story.sync(db, feed, fake_llm(), day(7), since=D0, names=names)
     found = {s["terms"][0]: (s["ciks"], s["tickers"]) for s in stories(db)}
     assert found == {"coreweave": ([1769628], ["CRWV"]), "price": ([], [])}
+
+
+def test_8_a_big_company_named_in_most_of_the_titles_tags_the_story_though_its_name_does_not_spike(db):
+    """늘 기사가 많은 회사는 이름이 튀지 않아 묶인 낱말에 없다. 그날 이야기 제목의 절반 이상에 이름이 나오면 붙인다."""
+    names = {"nvidia": (1045810, "NVDA"), "intel": (50863, "INTC")}
+    usual = {i: titles("Nvidia", 12) for i in range(6)}  # 평소에도 12건
+    feed = Feed({**usual, 6: titles("Nvidia Huang", 15) + titles("Huang Intel", 5)})  # 20건 중 nvidia 15건, intel 5건
+    story.sync(db, feed, fake_llm(), day(7), since=D0, names=names)
+    [s] = stories(db)
+    assert "nvidia" not in s["terms"] and (s["lead"], s["ciks"], s["tickers"]) == ("huang", [1045810], ["NVDA"])
 
 
 def story_links(db, asof: date) -> list[tuple]:

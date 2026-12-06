@@ -45,6 +45,8 @@ OVERLAP = 0.3  # 두 낱말이 이만큼 같은 제목에 나오면 한 묶음
 MAX_NEW, MAX_ASK = 5, 10  # 하루에 새로 여는 이야기 수, 묶음끼리 같은지 AI에게 묻는 횟수
 RESPIKE, RESPIKE_DAYS = 1.5, 3  # 살아 있는 이야기가 다시 튄 날: 직전 3일 최대의 1.5배
 KEEP, FADE_DAYS = 1.5, 30  # 다시 튀었다고 보려면 고정된 평소의 이 배수 이상, 마지막 줄에서 이만큼(날) 지나면 사라진다
+NOT_COMPANY = {"nasdaq", "nyse", "news"}  # 상장사 이름이지만 제목에서는 거의 다른 뜻으로 쓰인다("NASDAQ:CRWV", "news")
+WITH = 0.5  # 이야기의 그날 제목 가운데 이만큼에 이름이 나온 상장사도 그 이야기의 회사다(늘 기사가 많아 이름 자체는 튀지 않는 큰 회사: nvidia)
 LOWER = 0.2  # 제목에서 소문자로 이만큼 쓰이는 낱말은 회사 이름으로 보지 않는다(apple · target 같은 보통 낱말)
 
 
@@ -164,7 +166,7 @@ def company_names(listing: dict) -> dict[str, tuple[int, str]]:
     for c in listing.values():
         words = [w for w in re.findall(r"[a-z0-9&']+", c["title"].lower()) if w not in _SUFFIX]
         name = " ".join(words)
-        if 1 <= len(words) <= 2 and len(name) >= 4 and name not in STOP:
+        if 1 <= len(words) <= 2 and len(name) >= 4 and name not in STOP and name not in NOT_COMPANY:
             names.setdefault(name, (int(c["cik_str"]), c["ticker"]))
     return names
 
@@ -338,13 +340,26 @@ def _one_day(conn, when: date, rows: list, llm, judge, names: dict | None, n: di
             "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (story_id, when, title, head, domain, url, len(at[lead]), p, by),
         )
+        for cik, ticker in who(terms, where):  # 이어진 날의 제목에 새로 이름이 나온 회사도 붙인다
+            conn.execute(
+                "UPDATE story SET ciks = ciks || %s::bigint, tickers = tickers || %s::text WHERE id = %s AND NOT (%s = ANY(ciks))",
+                (cik, ticker, story_id, cik),
+            )
         return 1
 
+    def who(terms: list[str], where: set[int]) -> list[tuple[int, str]]:
+        """이야기의 회사: 묶인 낱말이 상장사 이름이거나, 그날 이야기 제목의 WITH 이상에 이름이 나온 상장사. 소문자로 흔히 쓰는 낱말은 뺀다."""
+        if not names:
+            return []
+        often = [t for t in names if t not in terms and t in at and len(at[t] & where) >= WITH * len(where)]
+        found = [names[t] for t in [*terms, *sorted(often)] if t in names and day["lower"][t] / len(at[t]) < LOWER]
+        return list(dict.fromkeys(found))
+
     def open_story(lead: str, terms: list[str], where: set[int], normal: int) -> int:
-        who = [names[t] for t in terms if t in names and day["lower"][t] / len(at[t]) < LOWER]
+        tied = who(terms, where)
         row = conn.execute(
             "INSERT INTO story (lead, terms, opened, base, ciks, tickers) VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
-            (lead, terms, when, normal, [cik for cik, _ in who], [t for _, t in who]),
+            (lead, terms, when, normal, [cik for cik, _ in tied], [t for _, t in tied]),
         ).fetchone()
         if add_line(row["id"], lead, terms, where, None):
             return 1
