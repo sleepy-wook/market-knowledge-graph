@@ -35,6 +35,7 @@ SOURCE, SOURCE_URL = "GDELT", "https://www.gdeltproject.org/"
 GAL = "https://data.gdeltproject.org/gdeltv3/gal/{stamp}.gal.json.gz"
 USER_AGENT = "onto-story-sync/0.1 (reads the article list once a day)"
 
+PEAK_DAYS = 7  # 화면이 이야기를 줄 세울 때 보는 기간: 이 안에서 가장 크게 튄 날
 STORE_MIN = 5  # 이 건수부터 term_day에 적는다. 적히지 않은 날은 STORE_MIN - 1건으로 본다
 MIN_N = 10  # 후보가 되는 최소 건수
 SPIKE, ATTACH = 2.5, 2.0  # 직전 BASE_DAYS일 최대 대비: 이야기를 여는 배수, 묶음에 붙는 배수
@@ -507,6 +508,7 @@ def sync(conn, read, llm, today: date, since: date = START, names: dict | None =
 def read(conn, asof: date) -> list[dict]:
     """asof에 살아 있는 이야기들(그래프의 점이 된다). 모든 값은 그날까지 적힌 것만으로 계산한다.
     [{"id", "lead", "terms", "opened", "hot", "base", "n"(마지막으로 센 날의 건수), "size"(n ÷ (base + 1)),
+      "peak"(지난 PEAK_DAYS일 중 가장 많이 센 날 ÷ (base + 1). 화면이 이야기를 줄 세우는 값),
       "tickers" · "ciks"(묶인 낱말 중 상장사), "spark": [[날, 건수]], "lines": [{"day", "title", "headline", "source", "url", "n", "p"}]}]"""
     last = conn.execute("SELECT max(day) AS d FROM term_day WHERE day <= %s", (asof,)).fetchone()["d"]
     out = []
@@ -516,12 +518,13 @@ def read(conn, asof: date) -> list[dict]:
             (s["lead"], s["opened"] - timedelta(days=BASE_DAYS * 2), asof),
         ).fetchall()
         now = next((r["n"] for r in spark if r["day"] == last), 0)
+        top = max((r["n"] for r in spark if r["day"] > asof - timedelta(days=PEAK_DAYS)), default=0)
         lines = conn.execute(
             "SELECT day, title, headline, source, url, n, p FROM story_line WHERE story_id = %s AND day <= %s ORDER BY day",
             (s["id"], asof),
         ).fetchall()
         out.append({"id": s["id"], "lead": s["lead"], "terms": s["terms"], "opened": s["opened"], "hot": s["hot"],
-                    "base": s["base"], "n": now, "size": round(now / (s["base"] + 1), 2), "tickers": s["tickers"],
+                    "base": s["base"], "n": now, "size": round(now / (s["base"] + 1), 2), "peak": round(top / (s["base"] + 1), 2), "tickers": s["tickers"],
                     "ciks": s["ciks"],
                     "spark": [[r["day"], r["n"]] for r in spark],
                     "lines": [{**r, "p": None if r["p"] is None else float(r["p"])} for r in lines]})  # fmt: skip

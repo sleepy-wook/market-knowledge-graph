@@ -305,3 +305,14 @@ def test_8b_a_story_is_tied_to_its_company_and_an_unfiled_one_stands_as_a_small_
         (n["id"], n["label"]) for n in graph.read(db, asof, today=date(2026, 12, 31))["nodes"] if n["type"] == "listed"
     ]
     assert listed(day(6)) == [("listed:1818874", "SOFI")] and listed(day(6) + timedelta(days=30)) == []
+
+
+def test_9_peak_is_the_biggest_day_of_the_last_week_not_today(db):
+    """화면은 이야기를 peak(지난 7일 중 가장 크게 튄 날 ÷ 평소)로 줄 세운다. 나흘 전에 터진 일이 오늘 잦아들었다고 밀리지 않게."""
+    feed = Feed({6: titles("Huang Nvidia", 15), 7: titles("Huang Nvidia", 8), 8: titles("Huang Nvidia", 6)})
+    story.sync(db, feed, fake_llm(), day(9), since=D0)
+    [s] = story.read(db, day(8))
+    one = s["base"] + 1
+    assert (s["n"], s["size"], s["peak"]) == (6, round(6 / one, 2), round(15 / one, 2))
+    [s] = story.read(db, day(13))  # 7일 창(day 7 ~ 13)에 15건인 날(day 6)은 없다
+    assert s["peak"] == round(8 / one, 2)

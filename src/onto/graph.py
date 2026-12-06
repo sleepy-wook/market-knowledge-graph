@@ -89,7 +89,7 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
     """asof(기본: 오늘)의 그래프.
     {"asof", "first", "last", "nodes": [{"id", "type", "label", "score", "parts": {"links", "move", "recent"}, ...}],
      "links": [{"from", "to", "kind", "strength", "pull"(세기 × 흐림), "stated", "quote", "verified", "source", "url"}]}
-    type: indicator · fed · event · company · listed(이야기 제목에 이름이 나온 상장사. 공시는 받지 않았다) · customer · filing(8-K) · story(낱말 묶음: size · n · base · tickers · spark · lines).
+    type: indicator · fed · event · company · listed(이야기 제목에 이름이 나온 상장사. 공시는 받지 않았다) · customer · filing(8-K) · story(낱말 묶음: size · peak · n · base · tickers · spark · lines).
     kind: fed(성명: AI가 뽑은 원인 · 결정 문장 · 지표 이름이 나온 문장) · law(연준법 2A조의 목표) · article(기사 · 사건 목록) · customer · exposure(10-K) · filing(이 회사의 공시)
           · story(이야기의 낱말이 지표 이름이거나 이야기에 붙은 회사가 그래프의 회사. "match"에 그 낱말 · 티커).
     수량 · 금액 · 계좌는 나가지 않는다(계획은 '계획 있는 종목' 표시만)."""
@@ -135,7 +135,7 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
     for s in stories:
         ref = f"story:{s['id']}"
         nodes[ref] = {"type": "story", "label": s["lines"][0]["title"], "date": s["opened"], "size": s["size"],
-                      "n": s["n"], "base": s["base"], "tickers": s["tickers"], "spark": s["spark"], "lines": s["lines"],
+                      "peak": s["peak"], "n": s["n"], "base": s["base"], "tickers": s["tickers"], "spark": s["spark"], "lines": s["lines"],
                       "source": story.SOURCE, "url": story.SOURCE_URL}  # fmt: skip
         own[ref] = s["hot"]
 

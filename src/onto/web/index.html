@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>출처 지도</title>
+<title>Market Knowledge Graph</title>
 <meta name="description" content="지표, 연준, 사건, 회사를 출처가 말한 연결로만 이은 지도. AI가 이 지도를 읽고 답한 질문을 누르면 읽은 점이 차례로 켜집니다.">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/site.css">
@@ -59,13 +59,12 @@ html, body { background: var(--deep); height: 100%; overflow: hidden; }
 .it.now { color: var(--star); } .it.now .dot { box-shadow: 0 0 0 3px rgba(246, 220, 143, .3), 0 0 10px currentColor; }
 #view.flat .it.on { background: var(--gold); border-color: var(--gold); color: var(--deep); padding-left: 8px; padding-right: 8px; } .it.on small { color: var(--deep); } .it.on .dot { box-shadow: none; }
 
-/* 삼각 구도: 왼쪽 꼭짓점 = 세상에서 일어난 일, 오른쪽 위 = 지표, 오른쪽 아래 = 회사. 세 변을 모두 직접 잇는다 */
+/* 삼각 구도: 왼쪽 꼭짓점 = 최근 뉴스, 오른쪽 위 = 지표, 오른쪽 아래 = 회사. 세 변을 모두 직접 잇는다 */
 .col.news { flex: 0 0 37%; } .fan { flex: 1 1 0; } .col.side { flex: 0 0 29%; margin-right: 74px; }
 .col.side h2 { flex: 0 0 auto; height: 28px; margin-bottom: 9px; } .col.side .list { flex: 0 0 auto; gap: 4px; overflow: visible; } .col.side h2 + .list + h2 { margin-top: 18px; }
 .col.side .it.fed, .col.side .it.indicator { padding: 2px 11px; } .col.side .it.company { padding: 5px 11px; }
 .col.side .pills { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; } .col.side .it.listed { padding: 0 9px; font-size: 12px; } .col.side .sub { margin: 5px 0 1px; }
 .col.ind::before { display: none; }
-.rel { position: absolute; transform: translate(-50%, -50%); font: 400 11.5px/1 var(--sans); color: var(--gold); background: var(--deep); padding: 4px 8px; border-radius: 999px; white-space: nowrap; pointer-events: none; z-index: 1; }
 
 /* 오른쪽 채팅방. 덩어리는 왼쪽에 둔다 */
 #chat { position: fixed; right: clamp(10px, 2vw, 28px); top: calc(var(--bar, 64px) + 2px); bottom: 92px; width: min(430px, 40vw); z-index: 2; display: flex; flex-direction: column;
@@ -152,7 +151,7 @@ details.list { font-size: 13px; } details.list summary { color: var(--gold); cur
   .chip.ask { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .strip button { padding: 8px 7px; min-width: 30px; }
   .col.news { flex-basis: 47%; } .col.side { flex-basis: 45%; margin-right: 16px; } .col.side .list { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 4px; } .col.side .pills, .col.side .sub { grid-column: 1 / 3; } .col.side h2 { height: 22px; margin-bottom: 4px; }
-  .col.side h2 + .list + h2 { margin-top: 6px; } .col.side .it { margin: 0; padding: 0 6px; font-size: 11px; } .col.side .sub, .col.side .pills { display: none; } .rel { display: none; }
+  .col.side h2 + .list + h2 { margin-top: 6px; } .col.side .it { margin: 0; padding: 0 6px; font-size: 11px; } .col.side .sub, .col.side .pills { display: none; }
   .col.side .it.fed, .col.side .it.indicator, .col.side .it.company { line-height: 1.45; } .col.side .it.company { font-size: 13px; }
   #view.flat path.arc:not(.lit):not(.hov) { opacity: .12; }
 
@@ -168,7 +167,7 @@ details.list { font-size: 13px; } details.list summary { color: var(--gold); cur
 </head>
 <body>
 <header class="top" id="bar">
-  <a class="brand" href="/">출처 지도</a>
+  <a class="brand" href="/">Market Knowledge Graph</a>
   <nav aria-label="페이지"><a href="/" aria-current="page">지도</a><a href="/plans">매매 기록</a><a href="/market">시장</a></nav>
 </header>
 <div id="view" aria-hidden="true"></div>
@@ -411,7 +410,7 @@ function say(b) {
 
 // 오른쪽 채팅방: 고른 질문이 내 말풍선, AI가 읽은 걸음과 답이 차례로 올라오는 말풍선. 아래 단추는 입력 대신이다(방문자는 글을 쓰지 못한다)
 const chat = document.getElementById("chat"), thread = document.getElementById("thread"), chips = document.getElementById("chips");
-const LEGEND = "왼쪽은 세상에서 일어난 일, 오른쪽 위는 지표와 연준, 오른쪽 아래는 회사입니다.";
+const LEGEND = "왼쪽은 최근 뉴스, 오른쪽 위는 지표와 연준, 오른쪽 아래는 회사입니다.";
 const bubble = (cls, ...kids) => { const d = el("div", "msg " + cls); d.append(...kids); return d; };
 function stepBubble(b, k, n) {
   const kids = [el("p", "head", `읽은 것 ${k + 1} / ${n}, ${TOOL[b.step.tool]}`), el("p", "", say(b))];
@@ -517,7 +516,7 @@ async function draw() {
   const wires = mk("svg"), cols = el("div", "cols"); wires.setAttribute("class", "wires");
   box.classList.add("flat"); box.removeAttribute("aria-hidden"); box.append(wires, cols);
   const HUE = { news: "#ff9b80", ind: "#f6dc8f", co: "#a9c8ff" };
-  let items = new Map(), lit = new Set(), fresh = new Map(), more = null, rest = [], rels = [], lists = [];
+  let items = new Map(), lit = new Set(), fresh = new Map(), more = null, rest = [], lists = [];
 
   function build(data) {
     const thin = narrow(), nodes = data.nodes, by = (...t) => nodes.filter((n) => t.includes(n.type));
@@ -526,13 +525,14 @@ async function draw() {
     const rank = new Map([...inds, ...firms, ...listed].map((n, i) => [n.id, i])), says = (n) => { const l = data.links.find((l) => l.from === n.id && rank.has(l.to)); return l ? rank.get(l.to) : 999; };
     const rows = Math.max(5, Math.floor((box.clientHeight - (thin ? 30 : 48)) / (thin ? 19.5 : 22.4)));
     const pick = (list, n) => list.slice(0, n).sort((a, b) => says(a) - says(b) || b.score - a.score).concat(list.slice(n));  // 보이는 것은 자기가 가리키는 마디 차례로: 선이 덜 엇갈린다
-    const events = by("event").sort((a, b) => tied.has(b.id) - tied.has(a.id) || b.score - a.score), stories = by("story").sort((a, b) => tied.has(b.id) - tied.has(a.id) || b.size - a.size);
-    const nS = Math.min(stories.length, Math.max(2, Math.round(rows * 0.3))), nE = Math.max(0, rows - nS - 3);
+    // 이야기는 지난 7일 중 가장 크게 튄 정도(peak) 순: 선이 있는지로는 줄 세우지 않는다(이을 지표가 없는 큰 일이 밀리지 않게)
+    const events = by("event").sort((a, b) => tied.has(b.id) - tied.has(a.id) || b.score - a.score), stories = by("story").sort((a, b) => (b.peak ?? b.size) - (a.peak ?? a.size));
+    const nS = Math.min(stories.length, Math.max(4, Math.round(rows * 0.5))), nE = Math.max(0, rows - nS - 3);
     cols.replaceChildren(); items = new Map(); rest = [];
     const make = (n, key, base, list) => {
       const b = el("button", `it ${n.type}`), txt = el("span", "t", n.label), dot = key === "news" ? el("i", "dot") : null; b.type = "button"; b.title = n.label; b.addEventListener("click", () => select(n.id));
       b.addEventListener("pointerenter", () => hover(n.id)); b.addEventListener("pointerleave", () => hover(null));
-      if (dot) dot.style.setProperty("--d", (n.type === "story" ? 6 + Math.min(n.size, 5) * 1.2 : 5 + n.score * 6).toFixed(1) + "px");
+      if (dot) dot.style.setProperty("--d", (n.type === "story" ? 6 + Math.min(n.peak ?? n.size, 5) * 1.2 : 5 + n.score * 6).toFixed(1) + "px");
       b.append(txt);
       if (n.type === "indicator") b.append(el("small", "", fmt(n.value, n.unit)));
       if (n.type === "company") {  // 공시 · 고객은 회사에 딸린 것: 마디를 따로 두지 않고 개수만 적는다(내용은 눌러서 패널에서)
@@ -542,17 +542,18 @@ async function draw() {
       if (dot) b.append(dot);
       list.append(b); items.set(n.id, { e: b, dot, col: key, base });
     };
-    const news = el("section", "col news"), nh = el("h2", "", "세상에서 일어난 일"), nl = el("div", "list"); nh.append(el("small", "", `사건 ${events.length}, 이야기 ${stories.length}`)); news.append(nh, nl);
+    const news = el("section", "col news"), nh = el("h2", "", "최근 뉴스"), nl = el("div", "list"); nh.append(el("small", "", `사건 ${events.length}, 이야기 ${stories.length}`)); news.append(nh, nl);
+    nl.append(el("div", "sub", "기사 제목에서 크게 튄 이야기(지난 7일)"));
+    stories.forEach((n, i) => make(n, "news", i < nS, nl));  // pick으로 섞지 않는다: 크기 순서가 곧 내용
+    nl.append(el("div", "sub", "위키백과에 오른 사건"));
     pick(events, nE).forEach((n, i) => { make(n, "news", i < nE, nl); if (i >= nE) rest.push(n.id); });
-    more = el("div", "more"); nl.append(more, el("div", "sub", "여러 날 이어진 이야기"));
-    pick(stories, nS).forEach((n, i) => make(n, "news", i < nS, nl));
+    more = el("div", "more"); nl.append(more);
     const side = el("section", "col side"), ih = el("h2", "", "지표"), il = el("div", "list ind"), ch = el("h2", "", "회사"), cl = el("div", "list co");
     ih.append(el("small", "", `${by("indicator").length}개와 연준`)); ch.append(el("small", "", `지켜보는 ${firms.length}곳`));
     inds.forEach((n) => make(n, "ind", true, il)); firms.forEach((n) => make(n, "co", true, cl));
     if (listed.length) { cl.append(el("div", "sub", "이야기에 이름이 나온 상장사")); const pills = el("div", "pills"); cl.append(pills); listed.forEach((n) => make(n, "co", true, pills)); }
     side.append(ih, il, ch, cl);
-    const rel = (t) => el("div", "rel", t); rels = [rel("말한다 →"), rel("이름이 나온다 →"), rel("영향받는다 ↓")];
-    cols.append(news, el("div", "fan"), side, ...rels); lists = [nl, il, cl];
+    cols.append(news, el("div", "fan"), side); lists = [nl, il, cl];
   }
 
   // 선: 왼쪽 꼭짓점에서는 점에서 마디의 왼쪽 가장자리로 부채꼴. 지표와 회사 사이는 오른쪽 바깥으로 도는 활
@@ -576,8 +577,6 @@ async function draw() {
       if (lit.has(k) && !calm) { const f = p.cloneNode(); f.setAttribute("class", "flow"); f.removeAttribute("stroke-width"); f.style.animationDelay = ""; out.push(f); }  // 켜진 선 위로 흐르는 점
     });
     wires.replaceChildren(...out);
-    const [n, i, c] = lists.map((e) => e.getBoundingClientRect()), mid = (n.right + i.left) / 2 - o.left, put = (e, x, y) => { e.style.left = x + "px"; e.style.top = y + "px"; };
-    put(rels[0], mid, i.top + i.height / 2 - o.top); put(rels[1], mid, c.top + c.height * 0.72 - o.top); put(rels[2], i.right - o.left + 46, (i.bottom + c.top) / 2 - o.top);
   }
 
   function hover(id) { for (const p of wires.querySelectorAll("path:not(.flow)")) p.classList.toggle("hov", !!id && (p.dataset.a === id || p.dataset.b === id)); }

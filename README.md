@@ -1,4 +1,6 @@
-# wook-ontology
+# Market Knowledge Graph
+
+English | [한국어](README.ko.md)
 
 A knowledge graph of US companies, macro indicators, Fed statements and world events for my own AI assistant. Two nodes are linked only when a source document says they are linked, and every link keeps the sentence that says so.
 
@@ -218,8 +220,8 @@ The server uses GitHub OAuth and then checks the login against one allowed accou
 It runs on anything with Python and Postgres: a laptop, a mini PC at home, a small rented server. You need Python 3.12+, [uv](https://docs.astral.sh/uv/), Postgres 15+ and an Anthropic API key.
 
 ```sh
-git clone https://github.com/sleepy-wook/wook-ontology.git
-cd wook-ontology
+git clone https://github.com/sleepy-wook/market-knowledge-graph.git
+cd market-knowledge-graph
 uv sync
 
 # Postgres with the two databases the example config expects
@@ -257,13 +259,13 @@ uv run onto refresh
 To keep it current, run the sync jobs once a day:
 
 ```cron
-40 6 * * * cd ~/wook-ontology && ~/.local/bin/uv run onto flow-sync >> flow-sync.log 2>&1
-45 6 * * * cd ~/wook-ontology && ~/.local/bin/uv run onto minutes-sync >> minutes-sync.log 2>&1
-50 6 * * * cd ~/wook-ontology && ~/.local/bin/uv run onto news-sync >> news-sync.log 2>&1
-55 6 * * * cd ~/wook-ontology && ~/.local/bin/uv run onto story-sync >> story-sync.log 2>&1
-20 7 * * * cd ~/wook-ontology && ~/.local/bin/uv run onto refresh >> refresh.log 2>&1
-30 7 * * * cd ~/wook-ontology && ~/.local/bin/uv run onto ask >> ask.log 2>&1
-40 7 * * * cd ~/wook-ontology && ~/.local/bin/uv run onto check >> check.log 2>&1
+40 6 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto flow-sync >> flow-sync.log 2>&1
+45 6 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto minutes-sync >> minutes-sync.log 2>&1
+50 6 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto news-sync >> news-sync.log 2>&1
+55 6 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto story-sync >> story-sync.log 2>&1
+20 7 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto refresh >> refresh.log 2>&1
+30 7 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto ask >> ask.log 2>&1
+40 7 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto check >> check.log 2>&1
 ```
 
 Each job writes its result (ok, or the error) to the `job_run` table. `onto check` runs last and lists what went wrong that morning: a job that did not run or failed, a CPI release with no event, an FOMC event that is not a rate decision, an indicator with no new value for too long. On days with problems the list appears at the bottom of `/plans`; error text stays in the database. If the check itself has not run by 07:50, `/plans` says so, so a stopped check does not look like a clean morning.
