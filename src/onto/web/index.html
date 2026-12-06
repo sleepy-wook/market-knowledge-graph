@@ -11,19 +11,61 @@
 html, body { background: var(--deep); height: 100%; overflow: hidden; }
 #bar { position: fixed; left: 0; right: 0; top: 0; z-index: 5; background: linear-gradient(var(--deep) 35%, transparent); border: 0; }
 #thread, #chips, .names, .got pre, .panel { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
-#view, #labels { position: fixed; inset: 0; }
-#view canvas { display: block; touch-action: none; }
-#labels { pointer-events: none; overflow: hidden; z-index: 1; }
-.tag { position: absolute; left: 0; top: 0; white-space: nowrap; pointer-events: auto; cursor: pointer; background: none; border: 0; padding: 2px 4px;
-  font: 600 14px/1.2 var(--serif); color: var(--ink); background: rgba(10, 17, 38, .55); border-radius: 4px; text-shadow: 0 0 6px var(--deep); transition: opacity 400ms; }
-.tag small { font: 400 12px var(--sans); color: var(--dim); margin-left: 5px; font-variant-numeric: tabular-nums; }
-.tag.company { font-size: 17px; color: #cfe0ff; } .tag.fed { color: #ffd77a; }
-.tag.event, .tag.customer, .tag.filing { font: 400 12.5px/1.2 var(--sans); color: #ffb8a3; } .tag.customer, .tag.filing { color: #b9c8e8; }
-.tag.story { font: 400 12.5px/1.2 var(--sans); color: #8fe6c8; }
-.tag.plan { box-shadow: inset 0 -2px 0 var(--gold); }
-.tag.now { box-shadow: inset 0 0 0 1px var(--gold); color: var(--star); }
-.tag.on { color: var(--deep); background: var(--gold); border-radius: 4px; text-shadow: none; } .tag.on small { color: var(--deep); }
-.tag.off { opacity: 0; pointer-events: none; }
+#view { position: fixed; inset: 0; }
+
+/* 평면 지도: 종류마다 기둥 하나. 이름이 곧 점이고, 선은 기둥 사이를 건너는 곡선 */
+#view.flat { left: 28px; top: calc(var(--bar, 64px) + 8px); bottom: 100px; right: calc(min(430px, 40vw) + clamp(10px, 2vw, 28px) + 30px); }
+@media (min-width: 721px) { #panel { background: #16224a; left: auto; right: clamp(10px, 2vw, 28px); width: min(430px, 40vw); max-width: none; top: calc(var(--bar, 64px) + 2px); bottom: 92px; border-radius: 18px; } #panel[hidden] { transform: translateX(16px); } }  /* 패널은 채팅 자리에 겹쳐 뜬다: 지도는 그대로 */
+#view.flat svg.wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#view.flat path { fill: none; stroke-linecap: round; opacity: .3; transition: opacity 500ms; }
+#view.flat path.far { stroke-dasharray: .006 .012; opacity: .22; }
+#view[data-mode="all"] path { opacity: .55; }
+#view[data-mode="play"] path:not(.lit), #view[data-mode="pick"] path:not(.lit) { opacity: .04; }
+#view.flat path.lit, #view.flat path.hov { opacity: 1; filter: drop-shadow(0 0 5px rgba(255, 221, 150, .55)); }
+#view.flat path.flow { stroke: #fff; stroke-width: 1.6; opacity: .9; stroke-dasharray: .012 .09; animation: flow 1.5s linear infinite; filter: none; }
+@keyframes flow { to { stroke-dashoffset: -.102; } }
+@media (prefers-reduced-motion: reduce) { #view.flat path.flow { display: none; } }
+#view.flat path.grow { stroke-dasharray: 1; stroke-dashoffset: 1; animation: grow 700ms ease-out forwards; }
+@keyframes grow { to { stroke-dashoffset: 0; } }
+.cols { position: absolute; inset: 0; display: flex; }
+.col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; position: relative; }
+.col.ind::before { content: ""; position: absolute; inset: 20px -70px 0; background: radial-gradient(ellipse at center, rgba(246, 220, 143, .09), transparent 68%); pointer-events: none; }
+.col.news { flex-grow: 1.45; } .col.ind { flex-grow: 1.3; } .col.co { flex-grow: .85; } .col.doc { flex-grow: 1.2; }
+.col h2, .gapc { height: 34px; margin: 0 0 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.col h2 { font: 600 15.5px/1.2 var(--serif); color: var(--ink); overflow: hidden; text-overflow: ellipsis; } .col h2 small { font: 400 12px var(--sans); color: var(--dim); margin-left: 7px; font-variant-numeric: tabular-nums; }
+.gapc { flex: 0 0 56px; text-align: center; font: 400 11.5px/1.2 var(--sans); color: var(--gold); padding-top: 4px; opacity: .85; }
+.col .list { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: stretch; overflow: hidden; position: relative; }
+.col.ind .list, .col.co .list, .col.doc .list { justify-content: space-around; padding-bottom: 6px; }
+.it { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; min-width: 0; background: none; border: 0; border-radius: 4px; padding: 1px 0;
+  font: 400 13px/1.55 var(--sans); text-align: left; cursor: pointer; opacity: .86; transition: opacity 500ms, color 300ms, background 300ms, border-color 300ms, box-shadow 300ms; }
+.it .t { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.it .dot { flex: 0 0 auto; width: var(--d, 6px); height: var(--d, 6px); border-radius: 50%; background: currentColor; box-shadow: 0 0 8px currentColor; margin: 0 calc((12px - var(--d, 6px)) / 2); }
+.it:hover { opacity: 1; } .it:hover .t { text-decoration: underline; text-underline-offset: 3px; }
+.it.fed, .it.indicator, .it.company, .it.listed { border: 1px solid; padding: 5px 11px; justify-content: space-between; }
+.it.fed, .it.indicator { border-color: rgba(246, 220, 143, .32); background: rgba(246, 220, 143, .055); border-radius: 999px; }
+.it.fed { border-color: rgba(255, 215, 122, .7); background: rgba(255, 215, 122, .12); }
+.it.company { border-color: rgba(169, 200, 255, .42); background: rgba(169, 200, 255, .08); border-radius: 12px; padding: 8px 11px; }
+.it.listed { border-color: rgba(157, 185, 238, .22); background: none; border-radius: 999px; padding: 2px 12px; }
+.it[hidden] { display: none; }
+.it.story { color: #ffcf8f; } .it.event { color: #ffb8a3; }
+.it.fed { color: #ffd77a; font: 600 14.5px/1.5 var(--serif); } .it.indicator { color: #f6e3a6; font: 600 14px/1.5 var(--serif); }
+.it small { flex: 0 0 auto; font: 400 12px var(--sans); color: var(--dim); font-variant-numeric: tabular-nums; } 
+.it.company { color: #d6e4ff; font: 600 17.5px/1.4 var(--serif); } .it.listed { color: #9db9ee; font-weight: 600; }
+.it.customer, .it.filing { color: #b9c8e8; font-size: 12.5px; }
+.col .sub, .col .more { font: 400 11.5px/1.6 var(--sans); color: var(--dim); margin: 6px 0 2px; white-space: nowrap; }
+#view[data-mode="all"] .it { opacity: 1; }
+#view[data-mode="play"] .it:not(.lit), #view[data-mode="pick"] .it:not(.lit) { opacity: .2; }
+#view.flat .it.lit { opacity: 1; } #view.flat .it.lit:is(.fed, .indicator, .company, .listed) { box-shadow: 0 0 14px rgba(246, 220, 143, .28); border-color: currentColor; }
+.it.now { color: var(--star); } .it.now .dot { box-shadow: 0 0 0 3px rgba(246, 220, 143, .3), 0 0 10px currentColor; }
+#view.flat .it.on { background: var(--gold); border-color: var(--gold); color: var(--deep); padding-left: 8px; padding-right: 8px; } .it.on small { color: var(--deep); } .it.on .dot { box-shadow: none; }
+
+/* 삼각 구도: 왼쪽 꼭짓점 = 세상에서 일어난 일, 오른쪽 위 = 지표, 오른쪽 아래 = 회사. 세 변을 모두 직접 잇는다 */
+.col.news { flex: 0 0 37%; } .fan { flex: 1 1 0; } .col.side { flex: 0 0 29%; margin-right: 74px; }
+.col.side h2 { flex: 0 0 auto; height: 28px; margin-bottom: 9px; } .col.side .list { flex: 0 0 auto; gap: 4px; overflow: visible; } .col.side h2 + .list + h2 { margin-top: 18px; }
+.col.side .it.fed, .col.side .it.indicator { padding: 2px 11px; } .col.side .it.company { padding: 5px 11px; }
+.col.side .pills { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; } .col.side .it.listed { padding: 0 9px; font-size: 12px; } .col.side .sub { margin: 5px 0 1px; }
+.col.ind::before { display: none; }
+.rel { position: absolute; transform: translate(-50%, -50%); font: 400 11.5px/1 var(--sans); color: var(--gold); background: var(--deep); padding: 4px 8px; border-radius: 999px; white-space: nowrap; pointer-events: none; z-index: 1; }
 
 /* 오른쪽 채팅방. 덩어리는 왼쪽에 둔다 */
 #chat { position: fixed; right: clamp(10px, 2vw, 28px); top: calc(var(--bar, 64px) + 2px); bottom: 92px; width: min(430px, 40vw); z-index: 2; display: flex; flex-direction: column;
@@ -104,12 +146,21 @@ details.list { font-size: 13px; } details.list summary { color: var(--gold); cur
 .score .num { text-align: right; font-variant-numeric: tabular-nums; }
 .score .why { grid-column: 2 / 4; color: var(--dim); font-size: 12px; margin: -2px 0 4px; }
 @media (max-width: 720px) {
-  #chat { left: 8px; right: 8px; width: auto; top: auto; bottom: 92px; height: 48%; border-radius: 16px; }
+  #chat { left: 8px; right: 8px; width: auto; top: auto; bottom: 92px; height: 43%; border-radius: 16px; }
   html.picked #chat { visibility: hidden; }
   #chat header { padding: 9px 14px; } #chips { max-height: 50%; padding: 8px 10px 10px; } #chips.busy .chip.ask { display: none; }
   .chip.ask { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .tag { font-size: 12.5px; } .tag.company { font-size: 14px; }
   .strip button { padding: 8px 7px; min-width: 30px; }
+  .col.news { flex-basis: 47%; } .col.side { flex-basis: 45%; margin-right: 16px; } .col.side .list { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 4px; } .col.side .pills, .col.side .sub { grid-column: 1 / 3; } .col.side h2 { height: 22px; margin-bottom: 4px; }
+  .col.side h2 + .list + h2 { margin-top: 6px; } .col.side .it { margin: 0; padding: 0 6px; font-size: 11px; } .col.side .sub, .col.side .pills { display: none; } .rel { display: none; }
+  .col.side .it.fed, .col.side .it.indicator, .col.side .it.company { line-height: 1.45; } .col.side .it.company { font-size: 13px; }
+  #view.flat path.arc:not(.lit):not(.hov) { opacity: .12; }
+
+  #view.flat { left: 12px; right: 10px; top: calc(var(--bar, 64px) + 2px); bottom: calc(43% + 100px); }
+  .col h2, .gapc { height: 24px; margin-bottom: 5px; } .col h2 { font-size: 13px; } .col h2 small { display: none; } .gapc { flex-basis: 20px; font-size: 0; }
+  .it { font-size: 11.5px; line-height: 1.5; gap: 4px; } .it.fed, .it.indicator { font-size: 12px; padding: 1px 8px; margin-bottom: 3px; } .it.company { font-size: 14px; padding: 2px 9px; margin-bottom: 4px; } .it.listed { padding: 0 8px; margin-bottom: 3px; } .col.ind::before { display: none; } .it small { display: none; }
+  .col.ind .list, .col.co .list { justify-content: flex-start; } .col .sub, .col .more { font-size: 10.5px; margin: 3px 0 0; } .col.news { flex-grow: 1.5; } .col.co { flex-grow: 1; }
+
   .panel { left: 0; right: 0; top: auto; bottom: 0; width: auto; max-width: none; max-height: 62%; border-radius: 14px 14px 0 0; border-width: 1px 0 0; z-index: 6; }
   .panel[hidden] { transform: translateY(16px); }
 }
@@ -121,7 +172,6 @@ details.list { font-size: 13px; } details.list summary { color: var(--gold); cur
   <nav aria-label="페이지"><a href="/" aria-current="page">지도</a><a href="/plans">매매 기록</a><a href="/market">시장</a></nav>
 </header>
 <div id="view" aria-hidden="true"></div>
-<div id="labels"></div>
 <main id="chat">
   <header><b>지도를 읽은 AI</b><span id="chatDay"></span></header>
   <div id="thread" aria-live="polite"><p class="sys">불러오는 중</p></div>
@@ -139,11 +189,8 @@ details.list { font-size: 13px; } details.list summary { color: var(--gold); cur
   <button type="button" id="next" aria-label="한 주 뒤">›</button>
   <button type="button" id="now">오늘</button>
 </div>
-<script type="importmap">{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 <script type="module">
 const NS = "http://www.w3.org/2000/svg", DAY = 864e5;
-const TYPE = { indicator: "#f4e9c9", fed: "#ffd77a", event: "#ff9b80", company: "#a9c8ff", listed: "#7f9fd6", customer: "#9fb0cf", filing: "#c9a3e0", story: "#7fe3c4" };
-const HUES = ["#ff6b4a", "#ffa53c", "#ffd84a", "#6aa9ff", "#58d8ea", "#4fd9a6", "#b693ff", "#ff86c4"];  // 지표마다 한 색: 흐르는 점이 어느 지표에서 왔는지 보이게
 // 선의 세기: 문서가 얼마나 직접 말했나(AI가 고르고, 근거 문장이 원문에 있어야 받는다)
 const STRENGTH = { 3: "직접 원인이라고 말함", 2: "여러 원인 중 하나라고 말함", 1: "언급만 함" };
 const EXPOSED = { 3: "실적이 실제로 바뀌었다고 씀", 2: "영향받는다고 씀", 1: "일반 요인으로만 적음" };
@@ -178,7 +225,7 @@ const slider = document.getElementById("asof"), label = document.getElementById(
 // q: 지금 따라가는 질문(없으면 null, 지도는 어둡게). every: 지도 전체를 켰나
 const state = { last: 0, weeks: 0, data: null, byId: new Map(), picked: null, timer: null, cache: new Map(), seq: 0,
   ask: { day: null, items: [] }, q: null, every: false, beats: [], beat: 0, auto: false, autoT: null, past: false };
-let scene = null;  // 입체 장면(못 그리는 기기에서는 null: 글과 패널만)
+let scene = null;  // 지도(못 그리면 null: 채팅과 패널만)
 
 const dayOf = (week) => iso(state.last - (state.weeks - week) * 7 * DAY);
 async function load(asof) {
@@ -364,7 +411,7 @@ function say(b) {
 
 // 오른쪽 채팅방: 고른 질문이 내 말풍선, AI가 읽은 걸음과 답이 차례로 올라오는 말풍선. 아래 단추는 입력 대신이다(방문자는 글을 쓰지 못한다)
 const chat = document.getElementById("chat"), thread = document.getElementById("thread"), chips = document.getElementById("chips");
-const LEGEND = "위는 세상에서 일어난 일, 허리는 지표와 연준, 아래는 회사입니다.";
+const LEGEND = "왼쪽은 세상에서 일어난 일, 오른쪽 위는 지표와 연준, 오른쪽 아래는 회사입니다.";
 const bubble = (cls, ...kids) => { const d = el("div", "msg " + cls); d.append(...kids); return d; };
 function stepBubble(b, k, n) {
   const kids = [el("p", "head", `읽은 것 ${k + 1} / ${n}, ${TOOL[b.step.tool]}`), el("p", "", say(b))];
@@ -413,7 +460,7 @@ function render() {
     const d = el("details", "list"), names = el("div", "names");
     names.append(...[...data.nodes].sort((a, b) => b.score - a.score).map((n) => jump(n.id, n.label)));
     d.append(el("summary", "", `점 ${data.nodes.length}개, 출처 있는 선 ${data.links.length}개 목록`), names);
-    d.open = !scene;  // 입체 장면을 못 그리는 기기에서는 목록으로 고른다
+    d.open = !scene;  // 지도를 못 그리면 목록으로 고른다
     msgs.push(d);
   }
   // 아래 단추: 재생 중이면 다음 · 멈춤, 그리고 고를 수 있는 질문과 지도 전체 보기
@@ -464,235 +511,106 @@ function apply(data) {
   if (state.picked && state.byId.has(state.picked)) show(state.picked); else if (state.picked) hide();
 }
 
-// ── 입체 장면: 점도 선도 전부 작은 점. 위 원반 = 사건, 허리 = 지표와 연준, 아래 = 회사 ──
+// ── 평면 지도: 종류마다 기둥 하나, 이름이 곧 점. 선은 기둥 사이를 건너는 곡선이고 관계 이름은 기둥 사이에 한 번만 적는다 ──
 async function draw() {
-  const THREE = await import("three");
-  const { EffectComposer } = await import("three/addons/postprocessing/EffectComposer.js");
-  const { RenderPass } = await import("three/addons/postprocessing/RenderPass.js");
-  const { UnrealBloomPass } = await import("three/addons/postprocessing/UnrealBloomPass.js");
-  const { OutputPass } = await import("three/addons/postprocessing/OutputPass.js");
-  const box = document.getElementById("view"), layer = document.getElementById("labels");
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
-  box.append(renderer.domElement);
-  const world = new THREE.Scene(); world.background = new THREE.Color("#0a1126");
-  const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 400); camera.position.set(0, 13, 50);
-  const composer = new EffectComposer(renderer);
-  composer.addPass(new RenderPass(world, camera)); composer.addPass(new UnrealBloomPass(new THREE.Vector2(1, 1), 0.42, 0.35, 0.22)); composer.addPass(new OutputPass());
-  const sys = new THREE.Group(); world.add(sys);
-  const V = (x, y, z) => new THREE.Vector3(x, y, z), UP = V(0, 1, 0);
-  const at = (r, a, y) => V(Math.cos(a) * r, y, Math.sin(a) * r);
-  const rnd = (s) => { const x = Math.sin(s * 127.1) * 43758.5453; return x - Math.floor(x); };
-  const ball = (s, r) => { const u = rnd(s) * 2 - 1, t = rnd(s + 1) * 6.283, k = Math.pow(rnd(s + 2), 1.6) * r, q = Math.sqrt(1 - u * u); return V(q * Math.cos(t) * k, u * k, q * Math.sin(t) * k); };
-  const mat = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uT: { value: 0 }, uPx: { value: 1 } },
-    vertexShader: `attribute vec3 aB,aC,aJit,aCol,aMeta; attribute float aHot; uniform float uT,uPx; varying vec3 vC; varying float vA;
-      void main(){ vec3 p=position; float fade=1.;
-        if(aMeta.z>0.){ float t=fract(aMeta.x+uT*aMeta.z); p=mix(mix(position,aC,t),mix(aC,aB,t),t)+aJit; fade=sin(3.14159*t); }
-        else p+=aJit*(1.+.05*sin(uT*.9+aMeta.x*40.));
-        vec4 mv=modelViewMatrix*vec4(p,1.); gl_Position=projectionMatrix*mv;
-        gl_PointSize=aMeta.y*uPx/-mv.z*(.7+.6*aHot);
-        vA=fade*mix(.05,1.,aHot)*smoothstep(220.,40.,-mv.z); vC=aCol; }`,
-    fragmentShader: `varying vec3 vC; varying float vA; void main(){ float a=smoothstep(.5,.0,length(gl_PointCoord-.5)); a*=a*vA; gl_FragColor=vec4(vC*a,a); }`,
-  });
-  let pts = null, own = [], hot = new Float32Array(0), goal = new Float32Array(0), when = new Float32Array(0), pos = {}, hue = {}, tags = new Map(), top = new Set();
-  const TOP = 10, BOT = -10;
+  const box = document.getElementById("view"), NS = "http://www.w3.org/2000/svg", mk = (t) => document.createElementNS(NS, t);
+  const wires = mk("svg"), cols = el("div", "cols"); wires.setAttribute("class", "wires");
+  box.classList.add("flat"); box.removeAttribute("aria-hidden"); box.append(wires, cols);
+  const HUE = { news: "#ff9b80", ind: "#f6dc8f", co: "#a9c8ff" };
+  let items = new Map(), lit = new Set(), fresh = new Map(), more = null, rest = [], rels = [], lists = [];
 
   function build(data) {
-    // 자리: 지표는 허리에 둥글게, 회사는 자기가 적은 지표 쪽 아래에, 사건은 자기가 말한 지표 쪽 위에 부채꼴로, 고객 · 공시는 회사 곁에
-    const nodes = data.nodes, links = data.links, types = (...t) => nodes.filter((n) => t.includes(n.type)), ang = {};
-    pos = { fed: V(0, 0, 0) }; hue = {};
-    const inds = types("indicator");
-    inds.forEach((n, i) => { ang[n.id] = (i / inds.length) * Math.PI * 2; pos[n.id] = at(6, ang[n.id], 0); hue[n.id] = HUES[i % HUES.length]; });
-    const want = types("company").map((c, i) => {
-      const ex = links.filter((l) => l.kind === "exposure" && l.to === c.id && ang[l.from] != null);
-      const a = ex.length ? Math.atan2(ex.reduce((s, l) => s + Math.sin(ang[l.from]) * l.strength, 0), ex.reduce((s, l) => s + Math.cos(ang[l.from]) * l.strength, 0)) : i * 2.4;
-      return { c, a: (a + Math.PI * 2) % (Math.PI * 2) };
-    }).sort((p, q) => p.a - q.a);
-    const gap = Math.min(1, (Math.PI * 2) / Math.max(1, want.length));
-    want.forEach((w, i) => { if (i && w.a - want[i - 1].a < gap) w.a = want[i - 1].a + gap; pos[w.c.id] = at(8.5, w.a, BOT); ang[w.c.id] = w.a; });
-    const per = {};
-    types("event").forEach((e, i) => {
-      const l = links.find((l) => l.from === e.id && ang[l.to] != null);
-      if (!l) { pos[e.id] = at(12.5 + rnd(i) * 2.5, rnd(i + 9) * 6.283, TOP + (rnd(i + 3) - 0.5) * 1.5); return; }
-      const j = (per[l.to] = (per[l.to] || 0) + 1) - 1;
-      pos[e.id] = at(5 + (j % 4) * 1.9, ang[l.to] + Math.ceil(j / 2) * (j % 2 ? 1 : -1) * 0.17, TOP + (rnd(i) - 0.5) * 1.2);
-    });
-    const sat = {};
-    for (const l of links) {
-      if ((l.kind !== "customer" && l.kind !== "filing") || ang[l.to] == null) continue;
-      const k = (sat[l.to] = (sat[l.to] || 0) + 1);
-      pos[l.from] = at(l.kind === "customer" ? 6.2 : 11.2, ang[l.to] + (k - 2.5) * 0.3, BOT - (l.kind === "customer" ? 2.6 : 1.4));
-    }
-    types("story").sort((a, b) => b.size - a.size).forEach((n, i) => { pos[n.id] = at(1.2 + Math.sqrt(i) * 1.7, i * 2.4, TOP + 2.4 + (rnd(i + 40) - 0.5) * 0.8); });  // 위 원반 한가운데, 큰 것이 안쪽
-    links.forEach((l, k) => { if (l.to.startsWith("listed:") && !pos[l.to] && pos[l.from]) pos[l.to] = pos[l.from].clone().add(V(Math.cos(k * 2.4) * 1.1, -1.3, Math.sin(k * 2.4) * 1.1)); });  // 공시 없는 상장사는 자기 이야기 바로 아래
-    nodes.forEach((n, i) => { if (!pos[n.id]) pos[n.id] = at(14, rnd(i + 20) * 6.283, (rnd(i + 30) - 0.5) * 6); });  // 자리가 안 정해진 점은 바깥에
-
-    const P = { a: [], b: [], c: [], jit: [], col: [], meta: [] }, color = new THREE.Color(); own = [];
-    const push = (a, b, c, jit, hex, seed, size, flow, who) => {
-      P.a.push(a.x, a.y, a.z); P.b.push(b.x, b.y, b.z); P.c.push(c.x, c.y, c.z); P.jit.push(jit.x, jit.y, jit.z);
-      color.set(hex); P.col.push(color.r, color.g, color.b); P.meta.push(seed, size, flow); own.push(who);
+    const thin = narrow(), nodes = data.nodes, by = (...t) => nodes.filter((n) => t.includes(n.type));
+    const tied = new Set(); data.links.forEach((l) => { tied.add(l.from); tied.add(l.to); });
+    const inds = [...by("fed"), ...by("indicator")], firms = by("company").sort((a, b) => b.score - a.score), listed = by("listed");
+    const rank = new Map([...inds, ...firms, ...listed].map((n, i) => [n.id, i])), says = (n) => { const l = data.links.find((l) => l.from === n.id && rank.has(l.to)); return l ? rank.get(l.to) : 999; };
+    const rows = Math.max(5, Math.floor((box.clientHeight - (thin ? 30 : 48)) / (thin ? 19.5 : 22.4)));
+    const pick = (list, n) => list.slice(0, n).sort((a, b) => says(a) - says(b) || b.score - a.score).concat(list.slice(n));  // 보이는 것은 자기가 가리키는 마디 차례로: 선이 덜 엇갈린다
+    const events = by("event").sort((a, b) => tied.has(b.id) - tied.has(a.id) || b.score - a.score), stories = by("story").sort((a, b) => tied.has(b.id) - tied.has(a.id) || b.size - a.size);
+    const nS = Math.min(stories.length, Math.max(2, Math.round(rows * 0.3))), nE = Math.max(0, rows - nS - 3);
+    cols.replaceChildren(); items = new Map(); rest = [];
+    const make = (n, key, base, list) => {
+      const b = el("button", `it ${n.type}`), txt = el("span", "t", n.label), dot = key === "news" ? el("i", "dot") : null; b.type = "button"; b.title = n.label; b.addEventListener("click", () => select(n.id));
+      b.addEventListener("pointerenter", () => hover(n.id)); b.addEventListener("pointerleave", () => hover(null));
+      if (dot) dot.style.setProperty("--d", (n.type === "story" ? 6 + Math.min(n.size, 5) * 1.2 : 5 + n.score * 6).toFixed(1) + "px");
+      b.append(txt);
+      if (n.type === "indicator") b.append(el("small", "", fmt(n.value, n.unit)));
+      if (n.type === "company") {  // 공시 · 고객은 회사에 딸린 것: 마디를 따로 두지 않고 개수만 적는다(내용은 눌러서 패널에서)
+        const has = (k) => data.links.filter((l) => l.to === n.id && l.kind === k).length, f = has("filing"), c = has("customer");
+        if (f || c) b.append(el("small", "", [f && `공시 ${f}`, c && `고객 ${c}`].filter(Boolean).join(" · ")));
+      }
+      if (dot) b.append(dot);
+      list.append(b); items.set(n.id, { e: b, dot, col: key, base });
     };
-    let seed = 1;
-    for (const n of nodes) {
-      const big = n.type === "story" ? 0.26 + Math.min(n.size, 5) * 0.09  // 이야기는 평소의 몇 배인지가 곧 크기
-        : ({ fed: 1.5, indicator: 0.55, company: 0.8, event: 0.26 }[n.type] || 0.22) + n.score * (n.type === "indicator" || n.type === "company" ? 0.5 : 0.12);
-      const hex = hue[n.id] || TYPE[n.type], count = Math.round(big * big * 420 + 30);
-      for (let i = 0; i < count; i++) push(pos[n.id], pos[n.id], pos[n.id], ball(seed++, big), hex, rnd(seed), 0.09 + rnd(seed + 5) * 0.1, 0, n.id);
-    }
-    links.forEach((l, i) => {
-      const a = pos[l.from], b = pos[l.to], m = a.clone().add(b).multiplyScalar(0.5);
-      if (l.kind === "article" || l.kind === "exposure") { m.x *= 0.3; m.z *= 0.3; m.y = l.kind === "article" ? 3.2 : -3.2; }  // 허리로 조였다가 풀림
-      const count = Math.round(70 + l.pull * 55), hex = hue[l.from] || hue[l.to] || TYPE[state.byId.get(l.from).type];
-      for (let k = 0; k < count; k++) push(a, b, m, ball(seed++, 0.16), hex, rnd(seed), 0.05 + rnd(seed + 3) * 0.05, 0.035 + rnd(i) * 0.02, i);
-    });
-    for (let i = 0; i < 2600; i++) {  // 먼지: 모래시계 윤곽을 따라 옅게
-      const y = (rnd(i + 0.5) * 2 - 1) * 15, p = at((2 + Math.abs(y) * 1.05) * (0.75 + rnd(i * 3) * 0.6), rnd(i * 7) * 6.283, y);
-      push(p, p, p, V(0, 0, 0), "#8d86b8", rnd(i), 0.035 + rnd(i * 5) * 0.04, 0, "dust");
-    }
-    const g = new THREE.BufferGeometry(), F = (arr, k) => new THREE.Float32BufferAttribute(arr, k);
-    g.setAttribute("position", F(P.a, 3)); g.setAttribute("aB", F(P.b, 3)); g.setAttribute("aC", F(P.c, 3)); g.setAttribute("aJit", F(P.jit, 3));
-    g.setAttribute("aCol", F(P.col, 3)); g.setAttribute("aMeta", F(P.meta, 3));
-    hot = new Float32Array(own.length); goal = new Float32Array(own.length); when = new Float32Array(own.length);  // 어둡게 시작해 focus()가 정한 만큼 켜진다
-    g.setAttribute("aHot", new THREE.BufferAttribute(hot, 1));
-    if (pts) { sys.remove(pts); pts.geometry.dispose(); }
-    pts = new THREE.Points(g, mat); pts.frustumCulled = false; sys.add(pts);
-
-    // 이름표: 3D 안에 그리지 않고 점의 화면 자리를 따라다니는 단추로 둔다(웹 글꼴 그대로 또렷하게, 눌러서 고를 수 있게)
-    top = new Set(types("event").filter((e) => links.some((l) => l.from === e.id)).sort((a, b) => b.score - a.score).slice(0, 6).map((n) => n.id));
-    types("story").sort((a, b) => b.size - a.size).slice(0, 8).forEach((n) => top.add(n.id));
-    const keep = new Set();
-    for (const n of nodes) {
-      keep.add(n.id);
-      let t = tags.get(n.id);
-      if (!t) { t = { e: el("button") }; t.e.type = "button"; t.e.addEventListener("click", () => select(n.id)); layer.append(t.e); tags.set(n.id, t); }
-      t.type = n.type; t.e.className = `tag off ${n.type}${n.plan ? " plan" : ""}`;
-      t.e.replaceChildren(cut(n.label, n.type === "event" || n.type === "story" ? 22 : 16));
-      if (n.type === "indicator") t.e.append(el("small", "", fmt(n.value, n.unit)));
-      t.w = t.e.offsetWidth; t.rank = { fed: 5, company: 4, indicator: 3, event: 2, story: 2 }[n.type] || 1;
-    }
-    for (const [id, t] of tags) if (!keep.has(id)) { t.e.remove(); tags.delete(id); }
+    const news = el("section", "col news"), nh = el("h2", "", "세상에서 일어난 일"), nl = el("div", "list"); nh.append(el("small", "", `사건 ${events.length} · 이야기 ${stories.length}`)); news.append(nh, nl);
+    pick(events, nE).forEach((n, i) => { make(n, "news", i < nE, nl); if (i >= nE) rest.push(n.id); });
+    more = el("div", "more"); nl.append(more, el("div", "sub", "여러 날 이어진 이야기"));
+    pick(stories, nS).forEach((n, i) => make(n, "news", i < nS, nl));
+    const side = el("section", "col side"), ih = el("h2", "", "지표"), il = el("div", "list ind"), ch = el("h2", "", "회사"), cl = el("div", "list co");
+    ih.append(el("small", "", `${by("indicator").length}개와 연준`)); ch.append(el("small", "", `지켜보는 ${firms.length}곳`));
+    inds.forEach((n) => make(n, "ind", true, il)); firms.forEach((n) => make(n, "co", true, cl));
+    if (listed.length) { cl.append(el("div", "sub", "이야기에 이름이 나온 상장사")); const pills = el("div", "pills"); cl.append(pills); listed.forEach((n) => make(n, "co", true, pills)); }
+    side.append(ih, il, ch, cl);
+    const rel = (t) => el("div", "rel", t); rels = [rel("말한다 →"), rel("이름이 나온다 →"), rel("노출 ↓")];
+    cols.append(news, el("div", "fan"), side, ...rels); lists = [nl, il, cl];
   }
 
-  // 지금 무엇을 밝힐지: 고른 점이 있으면 그 점의 선. 없으면 질문 목록에서는 전부 어둡게,
-  // 질문을 따라갈 때는 지금 걸음까지 읽은 것만(이번 걸음에 새로 읽은 것은 하나씩 늦춰서), 전체 보기에서는 전부
+  // 선: 왼쪽 꼭짓점에서는 점에서 마디의 왼쪽 가장자리로 부채꼴. 지표와 회사 사이는 오른쪽 바깥으로 도는 활
+  // 폰은 지표 · 회사를 두 줄로 놓으므로 선을 알약이 아니라 칸의 왼쪽 · 오른쪽 가장자리(그 알약의 높이)에 꽂는다
+  function lay() {
+    const { data } = state, o = box.getBoundingClientRect(), defs = mk("defs"), out = [defs], thin = narrow(), sr = lists[1].parentElement.getBoundingClientRect();
+    data.links.forEach((l, k) => {
+      const a = items.get(l.from), b = items.get(l.to); if (!a || !b || a.e.hidden || b.e.hidden) return;
+      const ra = (a.dot || a.e).getBoundingClientRect(), rb = (b.dot || b.e).getBoundingClientRect(), arc = a.col !== "news" && b.col !== "news"; if (!ra.width || !rb.width) return;
+      const y1 = ra.top + ra.height / 2 - o.top, y2 = rb.top + rb.height / 2 - o.top, p = mk("path"), g = mk("linearGradient");
+      const x1 = (arc ? (thin ? sr.right : ra.right) : ra.left + ra.width / 2) - o.left, x2 = (arc ? (thin ? sr.right : rb.right) : thin ? sr.left : rb.left) - o.left, bend = arc ? Math.max(x1, x2) + Math.min(thin ? 14 : 66, 12 + Math.abs(y2 - y1) * 0.16) : (x1 + x2) / 2;
+      p.setAttribute("d", `M${x1},${y1} C${bend},${y1} ${bend},${y2} ${x2},${y2}`); p.setAttribute("stroke-width", (0.9 + Math.min(3, l.pull || 1) * 0.45).toFixed(2));
+      g.id = "w" + k; g.setAttribute("gradientUnits", "userSpaceOnUse");
+      if (arc) { g.setAttribute("x1", 0); g.setAttribute("x2", 0); g.setAttribute("y1", y1); g.setAttribute("y2", y2 + 0.1); } else { g.setAttribute("x1", x1); g.setAttribute("x2", x2); g.setAttribute("y1", 0); g.setAttribute("y2", 0); }
+      [[0, HUE[a.col]], [1, HUE[b.col]]].forEach(([at, hex]) => { const s = mk("stop"); s.setAttribute("offset", at); s.setAttribute("stop-color", hex); g.append(s); });
+      defs.append(g); p.setAttribute("stroke", `url(#w${k})`); p.setAttribute("pathLength", 1);
+      p.dataset.a = l.from; p.dataset.b = l.to;
+      p.setAttribute("class", (lit.has(k) ? (fresh.has(k) ? "lit grow" : "lit") : "") + (arc ? " arc" : ""));
+      if (fresh.has(k)) p.style.animationDelay = fresh.get(k) + "ms";
+      out.push(p);
+      if (lit.has(k) && !calm) { const f = p.cloneNode(); f.setAttribute("class", "flow"); f.removeAttribute("stroke-width"); f.style.animationDelay = ""; out.push(f); }  // 켜진 선 위로 흐르는 점
+    });
+    wires.replaceChildren(...out);
+    const [n, i, c] = lists.map((e) => e.getBoundingClientRect()), mid = (n.right + i.left) / 2 - o.left, put = (e, x, y) => { e.style.left = x + "px"; e.style.top = y + "px"; };
+    put(rels[0], mid, i.top + i.height / 2 - o.top); put(rels[1], mid, c.top + c.height * 0.72 - o.top); put(rels[2], i.right - o.left + 46, (i.bottom + c.top) / 2 - o.top);
+  }
+
+  function hover(id) { for (const p of wires.querySelectorAll("path:not(.flow)")) p.classList.toggle("hov", !!id && (p.dataset.a === id || p.dataset.b === id)); }
+
   function focus() {
-    const { data, picked } = state, mode = state.every ? "all" : state.q != null ? "play" : "list";
+    const { data, picked } = state, mode = picked ? "pick" : state.every ? "all" : state.q != null ? "play" : "list";
     if (!data) return;
-    const on = new Set(), fresh = new Map(), every = !picked && mode === "all", idle = !picked && mode === "list";
+    const on = new Set(); fresh = new Map();
     if (picked) { on.add(picked); data.links.forEach((l, k) => { if (l.from === picked || l.to === picked) { on.add(k); on.add(l.from); on.add(l.to); } }); }
     else if (mode === "play") {
       state.beats.slice(0, state.beat).forEach((b) => { b.ids.forEach((x) => on.add(x)); b.links.forEach((x) => on.add(x)); });
       const cur = state.beats[state.beat];
       if (cur) {
-        const gap = calm ? 0 : Math.min(260, 1800 / Math.max(1, cur.ids.length));
-        let n = 0;
+        const gap = calm ? 0 : Math.min(260, 1800 / Math.max(1, cur.ids.length)); let n = 0;
         cur.ids.forEach((id) => { if (!on.has(id)) fresh.set(id, n++ * gap); });
         cur.links.forEach((k) => { if (!on.has(k)) fresh.set(k, n * gap + (calm ? 0 : 200)); });
         for (const x of fresh.keys()) on.add(x);
       }
     }
-    const now = performance.now(), dim = narrow() ? 0.32 : 0.2;  // 폰은 멀리서 보므로 조금 더 밝게
-    for (let k = 0; k < own.length; k++) {
-      goal[k] = own[k] === "dust" ? (idle ? 0.3 : 0.45) : every || on.has(own[k]) ? 1 : idle ? dim : 0.03;
-      when[k] = fresh.has(own[k]) ? now + fresh.get(own[k]) : 0;
+    lit = on; box.dataset.mode = mode;
+    const cur = mode === "play" && state.beats[state.beat];
+    for (const [id, t] of items) {
+      t.e.hidden = !(t.base || on.has(id));
+      t.e.classList.toggle("lit", on.has(id)); t.e.classList.toggle("on", id === picked); t.e.classList.toggle("now", !!cur && cur.ids.includes(id));
+      t.e.style.transitionDelay = fresh.has(id) ? fresh.get(id) + "ms" : "";
     }
-    const cur = !picked && mode === "play" && state.beats[state.beat];
-    for (const [id, t] of tags) {
-      const minor = t.type === "event" || t.type === "story" || t.type === "customer" || t.type === "filing" || t.type === "listed";
-      t.want = every ? !minor || top.has(id) : on.has(id);
-      t.e.classList.toggle("on", id === picked);
-      t.e.classList.toggle("now", !!cur && cur.ids.includes(id));
-    }
+    const left = rest.filter((id) => !on.has(id)).length;
+    if (more) { more.textContent = left ? `그 밖의 사건 ${left}개는 접어 둠` : ""; more.hidden = !left; }
+    requestAnimationFrame(lay);
   }
-
-  function fit() {
-    const w = innerWidth, h = innerHeight, wide = !narrow();
-    document.documentElement.style.setProperty("--bar", document.getElementById("bar").offsetHeight + "px");
-    renderer.setPixelRatio(Math.min(devicePixelRatio, wide ? 2 : 1.5));
-    renderer.setSize(w, h); composer.setSize(w, h);
-    camera.aspect = w / h;
-    camera.setViewOffset(w, h, wide ? (panel.hidden ? w * 0.15 : 0) : 0, wide ? 0 : h * (panel.hidden ? 0.24 : 0.3), w, h);  // 덩어리는 오른쪽(폰에서는 위쪽), 글은 왼쪽(아래)
-    camera.updateProjectionMatrix();
-    mat.uniforms.uPx.value = (h * renderer.getPixelRatio()) / (2 * Math.tan((camera.fov * Math.PI) / 360));
-  }
-  addEventListener("resize", fit); fit();
-
-  // 손: 가로로 끌면 돌아가고, 누르면 가장 가까운 점을 고른다
-  const mouse = { x: 0, y: 0 }, drag = { on: false, x: 0, moved: 0 }, v = V(0, 0, 0);
-  let spin = 0, turn = 0;
-  const screen = (id) => { v.copy(pos[id]).applyAxisAngle(UP, sys.rotation.y).project(camera); return v.z > 1 ? null : [((v.x + 1) / 2) * innerWidth, ((1 - v.y) / 2) * innerHeight]; };
-  function nearest(x, y) {
-    let hit = null, min = 30;
-    for (const [id, t] of tags) {
-      if (goal.length && !t.lit) continue;
-      const p = screen(id); if (!p) continue;
-      const d = Math.hypot(p[0] - x, p[1] - y);
-      if (d < min) { min = d; hit = id; }
-    }
-    return hit;
-  }
-  const cv = renderer.domElement;
-  cv.addEventListener("pointerdown", (e) => { drag.on = true; drag.x = e.clientX; drag.moved = 0; });
-  addEventListener("pointerup", () => { drag.on = false; });
-  addEventListener("pointermove", (e) => {
-    mouse.x = e.clientX / innerWidth - 0.5; mouse.y = e.clientY / innerHeight - 0.5;
-    if (drag.on) { const dx = e.clientX - drag.x; drag.x = e.clientX; drag.moved += Math.abs(dx); turn += dx * 0.006; }
-    else if (e.target === cv) cv.style.cursor = nearest(e.clientX, e.clientY) ? "pointer" : "";
-  });
-  cv.addEventListener("click", (e) => { if (drag.moved > 6) return; const id = nearest(e.clientX, e.clientY); if (id) select(id); else if (state.picked) hide(); });
-
-  const A = V(0, 0, 0), B = V(0, 0, 0), aim = V(0, 0, 0), clock = new THREE.Clock();
-  let frame = 0;
-  (function loop() {
-    requestAnimationFrame(loop);
-    const t = clock.getElapsedTime(), far = narrow() ? 1.7 : 1;
-    if (!pts) return;
-    const picked = state.picked && pos[state.picked];
-    const read = !picked && !state.every && state.q != null && state.beats[state.beat], near = read ? read.ids.filter((id) => pos[id]) : [];
-    if (picked) {  // 고른 점 앞으로 다가간다(도는 것은 멈춤)
-      A.copy(picked).applyAxisAngle(UP, sys.rotation.y); B.set(A.x, 0, A.z);
-      if (B.lengthSq() < 1) B.set(0.4, 0, 1);
-      B.normalize().multiplyScalar(15 * far).add(A).setY(A.y + 4);
-    } else if (near.length) {  // 이번 걸음에 읽은 점들의 한가운데로, 흩어진 만큼 물러서서
-      A.set(0, 0, 0); near.forEach((id) => A.add(pos[id])); A.multiplyScalar(1 / near.length);
-      const wide = Math.max(...near.map((id) => pos[id].distanceTo(A))), ys = near.map((id) => pos[id].y), tall = Math.max(...ys) - Math.min(...ys);
-      // 읽은 점이 위아래로 다 들어오게: 높이의 한가운데를 보고, 남은 화면 높이(폰은 채팅 위)에 맞춰 물러선다
-      const room = ((far > 1 ? chat : document.getElementById("strip")).getBoundingClientRect().top - 57) / innerHeight;
-      A.y = (Math.max(...ys) + Math.min(...ys)) / 2;
-      A.applyAxisAngle(UP, sys.rotation.y); B.set(A.x, 0, A.z);
-      if (B.lengthSq() < 1) B.set(0.4, 0, 1);
-      B.normalize().multiplyScalar(Math.min(112, Math.max(far > 1 ? 30 : Math.min(52, 15 + wide * 1.7), (tall + 8) / 0.611 / room))).add(A).setY(A.y + 4);
-    } else {
-      A.set(0, 0, 0);
-      B.set(0, 13, 50).multiplyScalar(far).add(v.set(mouse.x * 2.5, -mouse.y * 1.8, 0));
-      if (!calm && !drag.on) spin += 0.0008;
-    }
-    const ease = calm ? 1 : 0.08;  // 움직임 줄이기: 날아가지 않고 바로 그 자리로
-    aim.lerp(A, ease); camera.position.lerp(B, ease); camera.lookAt(aim);
-    sys.rotation.y = spin + turn;
-    if (!calm) mat.uniforms.uT.value = t;
-    const now = performance.now();
-    for (let k = 0; k < own.length; k++) if (now >= when[k]) hot[k] += (goal[k] - hot[k]) * 0.07;
-    pts.geometry.attributes.aHot.needsUpdate = true;
-    composer.render();
-    // 이름표 자리. 겹치면 중요한 것(고른 점 → 연준 → 회사 → 지표 → 사건)만 남긴다
-    const placed = [], order = [...tags].sort((a, b) => (b[0] === state.picked) - (a[0] === state.picked) || b[1].rank - a[1].rank);
-    const check = frame++ % 6 === 0, W = document.documentElement.clientWidth, H = document.getElementById("strip").getBoundingClientRect().top, bar = document.getElementById("bar").getBoundingClientRect().bottom;
-    if (check) {  // 글(또는 패널)이 차지한 자리에는 이름표를 두지 않는다
-      loop.block = [chat, panel].filter((e) => !e.hidden).map((e) => e.getBoundingClientRect()).map((b) => [b.left - 10, b.top - 6, b.right + 10, b.bottom]);
-    }
-    if (loop.block) placed.push(...loop.block);
-    for (const [id, tag] of order) {
-      const s = tag.want && screen(id);
-      if (!s || s[0] < 0 || s[0] > W || s[1] < bar + 8 || s[1] > H) { tag.lit = false; tag.e.classList.add("off"); continue; }  // 점이 화면 밖이면 이름표도 없음
-      const x = Math.max(4, s[0] + 8 + tag.w > W - 4 ? s[0] - 8 - tag.w : s[0] + 8), r = [x, s[1] - 11, x + tag.w, s[1] + 11];  // 오른쪽 끝에서 잘리면 점 왼쪽에
-      if (check) tag.lit = !placed.some((q) => r[0] < q[2] && r[2] > q[0] && r[1] < q[3] && r[3] > q[1]);
-      if (tag.lit) placed.push(r);
-      tag.e.classList.toggle("off", !tag.lit);
-      tag.e.style.transform = `translate(${r[0].toFixed(1)}px, ${r[1].toFixed(1)}px)`;
-    }
-  })();
-  return { build, focus: () => { focus(); fit(); } };
+  let wait = null;
+  addEventListener("resize", () => { clearTimeout(wait); wait = setTimeout(() => { if (state.data) { build(state.data); focus(); } }, 150); });
+  return { build, focus };
 }
 
 // ── 시간 띠 ──
@@ -738,7 +656,7 @@ async function main() {
   if (!data.nodes.length) { thread.replaceChildren(el("p", "sys", "아직 넣은 자료가 없습니다.")); return; }
   if (!state.ask.items.length) state.every = true;
   try { scene = await draw(); } catch (err) {
-    // 입체 장면을 못 그리는 기기: 글과 점 목록, 패널만으로 본다
+    // 지도를 못 그리면: 채팅과 패널만으로 본다
     console.warn(err); scene = null;
     document.getElementById("view").remove();
   }
