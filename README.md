@@ -6,7 +6,7 @@ A knowledge graph of US companies, macro indicators, Fed statements and world ev
 
 Live: **[stock.wookie.me](https://stock.wookie.me)** (interface in Korean)
 
-![The graph on 2026-12-05: world events and stories on top, indicators and the Fed in the middle, companies below](docs/img/graph.png)
+![The map on 2026-12-07: recent news on the left, indicators and the Fed in the middle with companies below them, and the AI's daily answers on the right](docs/img/graph.png)
 
 ## Why I built it
 
@@ -263,6 +263,7 @@ To keep it current, run the sync jobs once a day:
 45 6 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto minutes-sync >> minutes-sync.log 2>&1
 50 6 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto news-sync >> news-sync.log 2>&1
 55 6 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto story-sync >> story-sync.log 2>&1
+10 7 * * 2-6 cd ~/market-knowledge-graph && ~/.local/bin/uv run onto sync-kis >> sync-kis.log 2>&1
 20 7 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto refresh >> refresh.log 2>&1
 30 7 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto ask >> ask.log 2>&1
 40 7 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto check >> check.log 2>&1

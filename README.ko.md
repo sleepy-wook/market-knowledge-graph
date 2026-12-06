@@ -6,7 +6,7 @@
 
 사이트: **[stock.wookie.me](https://stock.wookie.me)** (화면은 한국어)
 
-![2026-12-05의 그래프: 위에는 세계 사건과 이야기, 가운데에는 지표와 연준, 아래에는 기업](docs/img/graph.png)
+![2026-12-07의 지도: 왼쪽은 최근 뉴스, 가운데는 지표와 연준 그리고 그 아래 회사, 오른쪽은 AI가 매일 아침 만든 답](docs/img/graph.png)
 
 ## 만든 이유
 
@@ -263,6 +263,7 @@ uv run onto refresh
 45 6 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto minutes-sync >> minutes-sync.log 2>&1
 50 6 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto news-sync >> news-sync.log 2>&1
 55 6 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto story-sync >> story-sync.log 2>&1
+10 7 * * 2-6 cd ~/market-knowledge-graph && ~/.local/bin/uv run onto sync-kis >> sync-kis.log 2>&1
 20 7 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto refresh >> refresh.log 2>&1
 30 7 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto ask >> ask.log 2>&1
 40 7 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto check >> check.log 2>&1
