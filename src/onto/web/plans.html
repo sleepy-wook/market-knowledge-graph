@@ -60,6 +60,7 @@ table.hold th:first-child, table.hold td:first-child { text-align: left; padding
 table.hold td { text-align: right; padding: 7px 0 7px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 table.hold td b { font-weight: 600; margin-right: 6px; }
 table.hold td span { color: var(--dim); font-size: 13px; }
+table.hold td:first-child { white-space: normal; overflow-wrap: anywhere; }  /* 긴 회사 이름은 줄을 바꿔 표가 넘치지 않게 */
 table.hold .none { color: var(--dim); }
 .facts { margin: 12px 0 0; padding: 0; list-style: none; }
 .facts li { padding: 3px 0; }
@@ -68,6 +69,9 @@ table.hold .none { color: var(--dim); }
 .moved li { padding: 10px 0 0; }
 .moved q { display: block; margin: 4px 0 0; padding: 6px 10px; border-left: 2px solid var(--gold); background: var(--sky); font-size: 14px; quotes: none; overflow-wrap: anywhere; }
 .moved a { font-size: 13px; }
+.moved .who { margin: 2px 0 0; font-size: 14px; color: var(--dim); }
+.moved .cite { margin: 6px 0 0; }
+.moved summary { margin: 6px 0 0; font-size: 13px; color: var(--gold); cursor: pointer; }
 @media (max-width: 520px) { table.hold td span { display: block; } .hide-sm { display: none; } }
 </style>
 </head>
@@ -248,15 +252,26 @@ function mineBox(m) {
 
   if (m.moved.length) {
     box.append(el("h2", "sub", "최근 크게 움직인 지표 중 내 종목이 10-K에 적은 것"));
+    // 지표마다 한 번: 제목 · 적은 종목 · 인용(둘 이상이면 접어 둔다). 순서는 서버가 준 움직임 큰 순
+    const groups = new Map();
+    m.moved.forEach((x) => { if (!groups.has(x.indicator)) groups.set(x.indicator, []); groups.get(x.indicator).push(x); });
     const ul = el("ul", "moved");
-    for (const x of m.moved) {
+    for (const [name, xs] of groups) {
       const li = el("li");
-      const unit = x.unit.includes("%") ? "%p" : x.unit === "달러" ? "달러" : "";
-      const chg = x.change == null ? "" : ` (91일 동안 ${x.change > 0 ? "+" : ""}${x.change}${unit})`;
-      li.append(el("b", "", `${x.indicator}${chg} → ${x.ticker}`), el("q", "", x.quote));
-      const a = el("a", "", `${x.ticker} 10-K, ${x.said} 제출`);
-      a.href = x.url; a.rel = "noopener"; a.target = "_blank";
-      li.append(a);
+      const { unit: u, change } = xs[0];
+      const unit = u.includes("%") ? "%p" : u === "달러" ? "달러" : "";
+      li.append(el("b", "", change == null ? name : `${name} 91일 동안 ${change > 0 ? "+" : ""}${change}${unit}`));
+      const all = xs.length === m.holdings.length && m.holdings.length > 1;
+      li.append(el("p", "who", `${xs.map((x) => x.ticker).join(", ")}${all ? ` (내 종목 ${xs.length}개 모두)` : ""}`));
+      const quotes = xs.map((x) => {
+        const d = el("div", "cite");
+        const a = el("a", "", `${x.ticker} 10-K, ${x.said} 제출`);
+        a.href = x.url; a.rel = "noopener"; a.target = "_blank";
+        d.append(el("q", "", x.quote), a);
+        return d;
+      });
+      if (quotes.length === 1) li.append(quotes[0]);
+      else { const det = el("details"); det.append(el("summary", "", `10-K 인용 ${quotes.length}개 보기`), ...quotes); li.append(det); }
       ul.append(li);
     }
     box.append(ul);
