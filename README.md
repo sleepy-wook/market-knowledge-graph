@@ -246,10 +246,15 @@ To keep it current, run the sync jobs once a day:
 
 ```cron
 40 6 * * * cd ~/wook-ontology && ~/.local/bin/uv run onto flow-sync >> flow-sync.log 2>&1
+45 6 * * * cd ~/wook-ontology && ~/.local/bin/uv run onto minutes-sync >> minutes-sync.log 2>&1
 50 6 * * * cd ~/wook-ontology && ~/.local/bin/uv run onto news-sync >> news-sync.log 2>&1
 55 6 * * * cd ~/wook-ontology && ~/.local/bin/uv run onto story-sync >> story-sync.log 2>&1
 20 7 * * * cd ~/wook-ontology && ~/.local/bin/uv run onto refresh >> refresh.log 2>&1
+30 7 * * * cd ~/wook-ontology && ~/.local/bin/uv run onto ask >> ask.log 2>&1
+40 7 * * * cd ~/wook-ontology && ~/.local/bin/uv run onto check >> check.log 2>&1
 ```
+
+Each job writes its result (ok, or the error) to the `job_run` table. `onto check` runs last and lists what went wrong that morning: a job that did not run or failed, a CPI release with no event, an FOMC event that is not a rate decision, an indicator with no new value for too long. On days with problems the list appears at the bottom of `/plans`; error text stays in the database.
 
 ### Connecting Claude
 
