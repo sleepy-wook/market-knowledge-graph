@@ -61,7 +61,9 @@ OUTLETS = _set(
     "thestreet.com morningstar.com economist.com nikkei.com asia.nikkei.com qz.com cnn.com bbc.com bbc.co.uk "
     "theguardian.com washingtonpost.com investinglive.com zerohedge.com datacenterdynamics.com"
 )
-GENERAL = _set("nytimes.com apnews.com cnn.com bbc.com bbc.co.uk theguardian.com washingtonpost.com axios.com")  # 종합 매체
+GENERAL = _set(
+    "nytimes.com apnews.com cnn.com bbc.com bbc.co.uk theguardian.com washingtonpost.com axios.com"
+)  # 종합 매체
 STOP = _set(
     "the a an and or of to in on for with at by from as is are was be it its this that these those his her their our "
     "your my i you he she we they will would could should can may has have had not no but if than then so up out over "
@@ -308,6 +310,38 @@ def alive(conn, asof: date) -> list[dict]:
     ).fetchall()
 
 
+def companies(day: dict, names: dict | None, terms: list[str], where: set[int]) -> list[tuple[int, str]]:
+    """이야기의 회사: 묶인 낱말이 상장사 이름이거나, 그날 이야기 제목(where)의 WITH 이상에 이름이 나온 상장사.
+    소문자로 흔히 쓰는 낱말은 뺀다. day: count()의 결과."""
+    if not names or not where:
+        return []
+    at = day["at"]
+    often = [t for t in names if t not in terms and t in at and len(at[t] & where) >= WITH * len(where)]
+    found = [names[t] for t in [*terms, *sorted(often)] if t in names and day["lower"][t] / len(at[t]) < LOWER]
+    return list(dict.fromkeys(found))
+
+
+def retag(conn, read, names: dict, since: date) -> int:
+    """since 뒤로 줄이 붙은 날의 제목을 다시 읽어(read) 이야기에 회사를 붙인다. 규칙이 생기기 전에 만든 이야기용, AI는 부르지 않는다.
+    그날 이야기 제목 = 대표 낱말이 든 제목(이어 갈 때와 같다). 돌려주는 값: 새로 붙인 회사 수."""
+    rows = conn.execute(
+        "SELECT l.day, s.id, s.lead, s.terms FROM story_line l JOIN story s ON s.id = l.story_id "
+        "WHERE l.day >= %s ORDER BY l.day, s.id",
+        (since,),
+    ).fetchall()
+    added = 0
+    for when in sorted({r["day"] for r in rows}):
+        day = count(read(when))
+        for r in [r for r in rows if r["day"] == when]:
+            for cik, ticker in companies(day, names, r["terms"], day["at"].get(r["lead"], set())):
+                added += conn.execute(
+                    "UPDATE story SET ciks = ciks || %s::bigint, tickers = tickers || %s::text "
+                    "WHERE id = %s AND NOT (%s = ANY(ciks))",
+                    (cik, ticker, r["id"], cik),
+                ).rowcount
+    return added
+
+
 def _one_day(conn, when: date, rows: list, llm, judge, names: dict | None, n: dict) -> None:
     """하루치: 낱말 건수를 적고, 살아 있는 이야기를 잇고, 새 이야기를 연다."""
     day, by = count(rows), getattr(llm, "model", None)
@@ -348,12 +382,7 @@ def _one_day(conn, when: date, rows: list, llm, judge, names: dict | None, n: di
         return 1
 
     def who(terms: list[str], where: set[int]) -> list[tuple[int, str]]:
-        """이야기의 회사: 묶인 낱말이 상장사 이름이거나, 그날 이야기 제목의 WITH 이상에 이름이 나온 상장사. 소문자로 흔히 쓰는 낱말은 뺀다."""
-        if not names:
-            return []
-        often = [t for t in names if t not in terms and t in at and len(at[t] & where) >= WITH * len(where)]
-        found = [names[t] for t in [*terms, *sorted(often)] if t in names and day["lower"][t] / len(at[t]) < LOWER]
-        return list(dict.fromkeys(found))
+        return companies(day, names, terms, where)
 
     def open_story(lead: str, terms: list[str], where: set[int], normal: int) -> int:
         tied = who(terms, where)

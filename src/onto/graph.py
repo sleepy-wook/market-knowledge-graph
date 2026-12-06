@@ -19,8 +19,9 @@ BIG_MOVE = 3  # 평소 움직임의 이 배수면 움직임 1
 FULL_WEIGHT = 9  # 선 무게 합이 이만큼이면 연결 1(센 선 셋)
 RECENT_DAYS = 180  # 마지막 새 사실에서 이만큼 지나면 최근성 0
 FADE_DAYS, FADE_FLOOR = 365, 0.25  # 손으로 넣은 선이 흐려지는 기간과 바닥
-NEWS_DAYS = 365  # 선이 있는 뉴스 사건이 그래프에 남는 기간
+NEWS_DAYS = 120  # 선이 있는 뉴스 사건이 그래프에 남는 기간(365일이면 봄 사건이 겨울 지도를 차지했다)
 LOOSE_DAYS = 30  # 선이 없는 뉴스 사건이 남는 기간
+VIEW_START = date(2026, 1, 1)  # 화면 시간 띠의 왼쪽 끝(자료는 flow.START부터 있다)
 BIG_STORY = 5  # 이야기의 크기(평소의 몇 배)가 이만큼이면 움직임 1
 FILING_DAYS = 90  # 회사 공시 속보(8-K)가 남는 기간
 # 8-K 항목 번호 → 점 이름(앞에 있는 것이 먼저). 주총 표결(5.07)과 첨부(9.01)만 있는 공시는 점이 되지 않는다
@@ -297,7 +298,7 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
         n["parts"] = {"links": round(connected, 3), "move": round(move, 3), "recent": round(recent, 3)}
         n["score"] = round((connected + move + recent) / 3, 3)
     return {
-        "asof": asof, "first": max(flow.START, oldest or flow.START), "last": today,
+        "asof": asof, "first": max(VIEW_START, oldest or VIEW_START), "last": today,
         "nodes": [{"id": ref, **n} for ref, n in nodes.items()],
         "links": out_links,
     }  # fmt: skip

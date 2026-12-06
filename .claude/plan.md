@@ -26,3 +26,8 @@
 5. check가 안 돎 · 실패 · 물가 사건 없음 · 결정 아닌 FOMC · 오래된 지표를 잡고, 문제 없으면 빈 목록 (`tests/test_health.py`)
 6. /api/plans의 health는 오늘 점검의 문제 목록(오류 원문 없음), 점검이 없으면 07:50 전엔 null, 07:50부터는 ["07:40 점검이 돌지 않음"] (`tests/test_health.py`)
 7. MANUAL: 배포 다음 날 아침 /plans 맨 아래 확인
+
+## 12-07 추가 (사용자: "1 · 2 먼저")
+8. 선이 있는 뉴스 사건도 120일 뒤엔 지도에서 빠지고 그 선도 함께 빠진다 (`tests/test_graph.py` a7)
+9. `onto story-retag --since`가 줄이 붙은 날의 제목을 다시 읽어 규칙 전 이야기에 회사를 붙이고, 두 번 돌려도 같은 회사를 또 붙이지 않는다(AI 없음) (`tests/test_story.py`)
+10. 시간 띠는 2026-01-01부터(graph `VIEW_START`)

@@ -1,4 +1,4 @@
-"""명령줄: onto add KLAC [--since 2026-09-01] · onto watch add|remove|list(관심 종목) · onto refresh(관심 종목 전부 받기) · onto flow-sync(지표 · 연준 성명 · 주장) · onto minutes-sync(연준 의사록의 주장) ·onto news-sync(바깥 사건) · onto story-sync(이야기 노드) · onto ask(AI가 매일 묻고 답한 것) · onto sync-kis(선택 부품: KIS 자동 기록) · onto check(매일 점검)."""
+"""명령줄: onto add KLAC [--since 2026-09-01] · onto watch add|remove|list(관심 종목) · onto refresh(관심 종목 전부 받기) · onto flow-sync(지표 · 연준 성명 · 주장) · onto minutes-sync(연준 의사록의 주장) ·onto news-sync(바깥 사건) · onto story-sync(이야기 노드) · onto story-retag(이야기에 회사 다시 붙이기) · onto ask(AI가 매일 묻고 답한 것) · onto sync-kis(선택 부품: KIS 자동 기록) · onto check(매일 점검)."""
 
 import argparse
 import os
@@ -108,6 +108,12 @@ def _main(argv: list[str] | None = None) -> str | None:
     )
     t.add_argument("--since", type=date.fromisoformat, help="이 날부터(기본 2026-09-01)")
     t.add_argument("--workers", type=int, default=6, help="나란히 받는 수(기본 6. 하루치가 분 단위 파일 1,440개다)")
+    rt = sub.add_parser(
+        "story-retag",
+        help="이미 만든 이야기에 회사를 다시 붙인다: 줄이 붙은 날의 제목을 다시 읽는다(AI 없음, 크론 아님)",
+    )
+    rt.add_argument("--since", type=date.fromisoformat, required=True, help="이 날 뒤로 줄이 붙은 날만")
+    rt.add_argument("--workers", type=int, default=6, help="나란히 받는 수(기본 6)")
     sub.add_parser("check", help="매일 점검: 안 돈 · 실패한 크론, 빠진 물가 발표, 결정 아닌 FOMC, 오래된 지표(AI 없음)")
     args = ap.parse_args(argv)
 
@@ -177,6 +183,19 @@ def _main(argv: list[str] | None = None) -> str | None:
                 since=args.since or news.START,
             )
         print(f"{date.today()} news-sync: {stats}")
+        return
+    if args.cmd == "story-retag":
+        import json
+
+        from onto import story
+        from onto.sec import TICKERS_URL
+
+        if missing := [k for k in ("ONTO_DSN", "SEC_USER_AGENT") if not os.environ.get(k)]:
+            raise SystemExit(f"{', '.join(missing)}가 없다(.env). 값은 출력하지 않는다")
+        names = story.company_names(json.loads(SecClient(os.environ["SEC_USER_AGENT"])(TICKERS_URL)))
+        with connect(os.environ["ONTO_DSN"]) as conn:
+            added = story.retag(conn, story.Gal(args.workers), names, args.since)
+        print(f"{date.today()} story-retag: 새로 붙인 회사 {added}")
         return
     if args.cmd == "story-sync":
         import json

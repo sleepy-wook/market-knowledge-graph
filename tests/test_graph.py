@@ -151,3 +151,11 @@ def test_a6_the_fed_act_lines_live_on_every_day(db, world):
         law = {k: x for k, x in links.items() if k[2] == "law"}
         assert set(law) == {(f"series:{s}", "fed", "law") for s in ("unrate", "cpi", "y10")}
         assert all(x["pull"] == 2 and x["source"] == "연준법" for x in law.values())  # 흐려지지 않는다
+
+
+def test_a7_a_linked_news_event_leaves_after_120_days_with_its_lines(db, world):
+    # 공격(03-01)은 선이 있어도 120일 뒤(06-29)에는 지도에서 빠진다: 봄의 사건이 겨울 지도를 차지하지 않게
+    nodes, links = at(db, "2026-06-28")
+    assert WAR in nodes and (WAR, "series:brent", "article") in links
+    nodes, links = at(db, "2026-06-29")
+    assert WAR not in nodes and not [k for k in links if WAR in k[:2]]

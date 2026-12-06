@@ -257,6 +257,21 @@ def test_8_a_big_company_named_in_most_of_the_titles_tags_the_story_though_its_n
     assert "nvidia" not in s["terms"] and (s["lead"], s["ciks"], s["tickers"]) == ("huang", [1045810], ["NVDA"])
 
 
+def test_8_retag_gives_older_stories_their_company_by_reading_their_days_again(db):
+    """회사 붙이기 규칙(12-06)보다 먼저 만든 이야기: 줄이 붙은 날의 제목을 다시 읽어 같은 규칙으로 붙인다. AI는 부르지 않는다."""
+    names = {"nvidia": (1045810, "NVDA"), "intel": (50863, "INTC")}
+    feed = Feed(
+        {**{i: titles("Nvidia", 12) for i in range(6)}, 6: titles("Nvidia Huang", 15) + titles("Huang Intel", 5)}
+    )
+    story.sync(db, feed, fake_llm(), day(7), since=D0, names=None)  # 회사 목록 없이 만든 이야기 = 규칙 전
+    assert stories(db)[0]["ciks"] == []
+    feed.calls.clear()
+    assert story.retag(db, feed, names, since=D0) == 1
+    assert feed.calls == [day(6)]  # 줄이 붙은 날만 다시 읽는다
+    assert (stories(db)[0]["ciks"], stories(db)[0]["tickers"]) == ([1045810], ["NVDA"])
+    assert story.retag(db, feed, names, since=D0) == 0  # 다시 돌려도 같은 회사를 또 붙이지 않는다
+
+
 def story_links(db, asof: date) -> list[tuple]:
     g = graph.read(db, asof, today=date(2026, 12, 31))
     return [(x["to"], x["match"], x["quote"][:9], x["url"][:8]) for x in g["links"] if x["kind"] == "story"]
@@ -286,5 +301,7 @@ def test_8b_a_story_is_tied_to_its_company_and_an_unfiled_one_stands_as_a_small_
         ("company:1769628", "CRWV", "Coreweave", "https://"),
         ("listed:1818874", "SOFI", "Sofi xsof", "https://"),
     ]
-    listed = lambda asof: [(n["id"], n["label"]) for n in graph.read(db, asof, today=date(2026, 12, 31))["nodes"] if n["type"] == "listed"]
+    listed = lambda asof: [
+        (n["id"], n["label"]) for n in graph.read(db, asof, today=date(2026, 12, 31))["nodes"] if n["type"] == "listed"
+    ]
     assert listed(day(6)) == [("listed:1818874", "SOFI")] and listed(day(6) + timedelta(days=30)) == []

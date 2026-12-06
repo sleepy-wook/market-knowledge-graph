@@ -182,7 +182,7 @@ The full definition is one file, [`sql/schema.sql`](sql/schema.sql). It is appli
 
 - A link from a Fed statement is alive only while the most recent statement still says it. If June's statement ties inflation to energy prices and September's does not, the line is gone from September on.
 - 10-K links come from the latest 10-K filed by that date.
-- Event links fade over a year. An event with no link disappears after 30 days, an 8-K after 90.
+- Event links fade over a year, but a news event leaves the map after 120 days even with links. An event with no link disappears after 30 days, an 8-K after 90.
 - Node size is a score: (link weight + how far the indicator moved against its usual 91-day move + days since the last new fact) / 3. It is arithmetic over stored rows. The model only picks a strength of 1, 2 or 3 for each link, with the quote as its evidence.
 
 ## MCP tools
