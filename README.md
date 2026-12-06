@@ -254,7 +254,7 @@ To keep it current, run the sync jobs once a day:
 40 7 * * * cd ~/wook-ontology && ~/.local/bin/uv run onto check >> check.log 2>&1
 ```
 
-Each job writes its result (ok, or the error) to the `job_run` table. `onto check` runs last and lists what went wrong that morning: a job that did not run or failed, a CPI release with no event, an FOMC event that is not a rate decision, an indicator with no new value for too long. On days with problems the list appears at the bottom of `/plans`; error text stays in the database.
+Each job writes its result (ok, or the error) to the `job_run` table. `onto check` runs last and lists what went wrong that morning: a job that did not run or failed, a CPI release with no event, an FOMC event that is not a rate decision, an indicator with no new value for too long. On days with problems the list appears at the bottom of `/plans`; error text stays in the database. If the check itself has not run by 07:50, `/plans` says so, so a stopped check does not look like a clean morning.
 
 ### Connecting Claude
 

@@ -16,7 +16,7 @@
 
 ## 예외
 - 점검이 처음 도는 날 job_run이 비어 있으면 그날 작업은 "기록 없음"으로 보인다(배포 다음 날부터 정상)
-- 오늘 점검 줄이 없으면(점검이 안 돎) /plans에도 아무것도 안 나온다
+- 오늘 점검 줄이 없으면(점검이 안 돎): 07:50 전엔 아무것도 안 나오고, 07:50부터는 "오늘 점검: 07:40 점검이 돌지 않음"(12-06 밤 추가: 점검이 멈춘 것을 '문제 없음'과 구별)
 
 ## 수용 기준 (`uv run pytest -q` · `uv run ruff check src tests`)
 1. 전월 · 1년 전 값이 빈 달도 물가 발표 사건이 생기고 제목에서 그 비교만 빠진다 (`tests/test_flow.py`)
@@ -24,5 +24,5 @@
 3. 결정 문장이 없는 연준 발표 링크는 FOMC 사건이 되지 않는다 (`tests/test_flow.py`)
 4. 명령이 성공하면 job_run ok, 예외로 끝나면 ok=false와 오류 원문이 남고 예외는 그대로 올라간다 (`tests/test_health.py`)
 5. check가 안 돎 · 실패 · 물가 사건 없음 · 결정 아닌 FOMC · 오래된 지표를 잡고, 문제 없으면 빈 목록 (`tests/test_health.py`)
-6. /api/plans의 health는 오늘 점검의 문제 목록(오류 원문 없음), 점검이 없으면 null (`tests/test_health.py`)
+6. /api/plans의 health는 오늘 점검의 문제 목록(오류 원문 없음), 점검이 없으면 07:50 전엔 null, 07:50부터는 ["07:40 점검이 돌지 않음"] (`tests/test_health.py`)
 7. MANUAL: 배포 다음 날 아침 /plans 맨 아래 확인

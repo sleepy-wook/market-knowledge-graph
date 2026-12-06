@@ -1,7 +1,7 @@
 """크론 결과 기록과 매일 점검(onto check). Postgres(ONTO_TEST_DSN)가 필요하다."""
 
 import os
-from datetime import date
+from datetime import date, datetime, time
 
 import pytest
 from starlette.testclient import TestClient
@@ -70,13 +70,15 @@ def test_h3_check_finds_missed_and_failed_jobs_and_broken_data(db, world):
 
 
 def test_h4_plans_page_shows_only_the_check_lines(db):
-    assert health.today(db, TUE) is None  # 점검이 안 돌았으면 아무것도 없다
+    early, late = datetime.combine(TUE, time(7, 49)), datetime.combine(TUE, time(7, 50))
+    assert health.today(db, early) is None  # 07:40 점검이 돌 틈을 준다
+    assert health.today(db, late) == {"day": TUE, "problems": ["07:40 점검이 돌지 않음"]}  # 점검이 멈춘 것 ≠ 문제 없음
     health.save(db, "check", TUE, True, "story-sync 실패\nask 기록 없음")
-    assert health.today(db, TUE) == {"day": TUE, "problems": ["story-sync 실패", "ask 기록 없음"]}
+    assert health.today(db, late) == {"day": TUE, "problems": ["story-sync 실패", "ask 기록 없음"]}
     health.save(db, "check", TUE, True, None)
-    assert health.today(db, TUE) == {"day": TUE, "problems": []}
+    assert health.today(db, early) == {"day": TUE, "problems": []}
     health.save(db, "check", TUE, False, "OperationalError: password=... host=...")  # 점검이 죽으면 원문은 숨긴다
-    assert health.today(db, TUE) == {"day": TUE, "problems": ["점검이 끝까지 돌지 못함"]}
+    assert health.today(db, late) == {"day": TUE, "problems": ["점검이 끝까지 돌지 못함"]}
     health.save(db, "check", date.today(), True, "ask 기록 없음")
     db.commit()
     web = TestClient(web_app(os.environ["ONTO_TEST_DSN"]))

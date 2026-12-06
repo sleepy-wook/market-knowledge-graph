@@ -11,7 +11,7 @@ GitHub 로그인만으로는 아무 GitHub 사용자나 통과하므로 계정 �
 
 import argparse
 import os
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -259,7 +259,7 @@ def _web_handlers(dsn: str) -> list:
     """공개 화면(로그인 없음): 읽기만. / 지도(질문 포함) · /plans 매매 기록 · /market 시장, 자료는 /api/graph · /api/ask · /api/plans.
     /api/graph는 그날의 점 · 출처 달린 선 · 점수(?asof=YYYY-MM-DD, 기본 오늘),
     /api/plans의 수량은 비중(%)으로만 나간다(list_plans의 private=False). "mine"은 내 종목 한 장(queries.mine, %와 출처만).
-    "health"는 오늘 점검(health.today: 문제 줄만, 작업의 오류 원문은 나가지 않는다)."""
+    "health"는 오늘 점검(health.today: 문제 줄만, 작업의 오류 원문은 나가지 않는다. 07:50 넘어 점검이 없으면 그 한 줄)."""
     from starlette.concurrency import run_in_threadpool
     from starlette.responses import JSONResponse, Response
 
@@ -288,11 +288,11 @@ def _web_handlers(dsn: str) -> list:
     def plans_page(conn, request):
         from onto import health
 
-        today = date.today()
+        now = datetime.now()
         return {
             "plans": plans.list_plans(conn, "all"),
-            "mine": queries.mine(conn, today),
-            "health": health.today(conn, today),  # 오늘 점검의 문제 줄(코드가 만든 말만)
+            "mine": queries.mine(conn, now.date()),
+            "health": health.today(conn, now),  # 오늘 점검의 문제 줄(코드가 만든 말만), 07:50 넘어 점검이 없으면 그것도
         }
 
     return [

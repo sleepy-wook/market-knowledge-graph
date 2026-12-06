@@ -4,7 +4,7 @@
 
 import sys
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime, time
 
 from onto import flow
 
@@ -23,6 +23,8 @@ CHECK = "check"
 # 이만큼(날) 새 값이 없으면 오래됨. 일간: 달러 지수는 1주 늦게 나온다 · 월간: 다음 달 발표까지 한 달 남짓
 STALE_DAYS = {"daily": 14, "monthly": 50}
 BROKEN = "점검이 끝까지 돌지 못함"
+MISSING = "07:40 점검이 돌지 않음"  # 화면에는 "오늘 점검: " 뒤에 붙는다
+CHECK_BY = time(7, 50)  # 크론의 check는 07:40, 10분 틈
 
 
 def save(conn, job: str, day: date, ok: bool, note: str | None = None) -> None:
@@ -99,9 +101,11 @@ def check(conn, today: date) -> list[str]:
     return lines
 
 
-def today(conn, day: date) -> dict | None:
-    """/plans 맨 아래 줄: 그날 점검의 문제 줄들. 점검이 안 돌았으면 None, 점검이 죽었으면 원문 대신 BROKEN."""
+def today(conn, now: datetime) -> dict | None:
+    """/plans 맨 아래 줄: 그날 점검의 문제 줄들. 점검이 죽었으면 원문 대신 BROKEN.
+    점검 줄이 없으면 CHECK_BY 전엔 None(아직 안 돌 때), 그 뒤엔 MISSING(멈춘 점검이 '문제 없음'처럼 보이지 않게)."""
+    day = now.date()
     r = conn.execute("SELECT ok, note FROM job_run WHERE job = %s AND day = %s", (CHECK, day)).fetchone()
     if not r:
-        return None
+        return None if now.time() < CHECK_BY else {"day": day, "problems": [MISSING]}
     return {"day": day, "problems": (r["note"] or "").splitlines() if r["ok"] else [BROKEN]}
