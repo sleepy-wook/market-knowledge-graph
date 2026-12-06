@@ -164,7 +164,7 @@ NOT_READ = "잔고를 아직 읽지 않았습니다."
 def mine(conn, today: date) -> dict:
     """내 종목 한 장(공개 화면 /plans 맨 위): today까지의 마지막 portfolio_day + 움직인 지표 × 내 종목.
     {"day"(저장한 날, 없으면 null), "reason"(없을 때 이유), "holdings": [{"ticker", "name", "weight", "day_pct",
-     "vs_avg_pct", "to_stop_pct"}], "top1", "top3", "n_eff", "pairs", "loose", "unpriced",
+     "vs_avg_pct", "to_stop_pct"}], "cash_pct"(달러 현금), "top1", "top3", "n_eff", "pairs", "loose", "unpriced",
      "moved": [{"ticker", "indicator", "unit", "change", "move", "quote", "said", "url"}]}
     moved: 그래프 움직임이 MOVED 이상인 지표 중 내 종목의 최근 10-K가 영향받는다고 쓴 것(인용 · 링크 그대로). %와 출처만 나간다."""
     from onto import graph

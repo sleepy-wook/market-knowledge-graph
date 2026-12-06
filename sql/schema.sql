@@ -243,7 +243,7 @@ CREATE TABLE IF NOT EXISTS ask (
 );
 
 -- 마일스톤 11: 내 종목 한 장(/plans 맨 위). `onto sync-kis`가 KIS 잔고 · 일별 종가로 계산한 %만 하루 한 줄(다시 돌리면 덮어쓴다).
--- body: kis.portfolio의 결과(비중 · 오늘 등락 · 평단 대비 · 손절까지 · 쏠림 · 같이 움직이는 짝). 수량 · 금액 · 가격은 적지 않는다
+-- body: kis.portfolio의 결과(비중(주식 + 달러 현금) · 오늘 등락 · 평단 대비 · 손절까지 · 쏠림 · 같이 움직이는 짝). 수량 · 금액 · 가격은 적지 않는다
 CREATE TABLE IF NOT EXISTS portfolio_day (
 	day		date PRIMARY KEY,
 	body	jsonb NOT NULL,

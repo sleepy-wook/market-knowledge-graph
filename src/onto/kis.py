@@ -1,7 +1,8 @@
 """선택 부품: 한국투자증권(KIS) 잔고 · 체결 내역을 읽어 '샀다 · 팔았다'를 자동으로 적는다.
 
 핵심(plans.py)은 KIS 없이 말로 적는 것만으로 돈다. 이 파일은 KIS 키가 있는 사람만 쓴다(`onto sync-kis`).
-읽기 전용이다: 잔고(TTTS3012R) · 주문체결내역(TTTS3035R) · 일별 시세(HHDFS76240000)만 부르고 주문 API는 없다.
+읽기 전용이다: 잔고(TTTS3012R) · 체결기준현재잔고(CTRP6504R, 달러 예수금) · 주문체결내역(TTTS3035R) · 일별 시세(HHDFS76240000)만
+부르고 주문 API는 없다.
 체결 하나가 기록 한 줄이 된다(날짜 · 체결가 · 수량 · 주문번호). 수량은 장부에만 남고 공개 화면에는 비중(%)으로 나간다.
 같은 실행에서 내 종목 한 장(비중 · 쏠림 · 같이 움직이는 짝 · 손절까지, %만)을 portfolio_day에 하루 한 줄 적는다(snapshot).
 
@@ -126,6 +127,16 @@ class KisClient:
                         where = r.get("ovrs_excg_cd") or ex
                         held[r["ovrs_pdno"].upper()] = {"qty": qty, "avg": avg, "now": now, "ex": where}
         return held
+
+    def cash(self) -> Decimal:
+        """달러 예수금. 해외주식 체결기준현재잔고(CTRP6504R)의 통화별 줄 중 USD의 외화예수금. 달러 줄이 없으면 0."""
+        p = {
+            "CANO": self.account[:8], "ACNT_PRDT_CD": self.account[8:], "WCRC_FRCR_DVSN_CD": "02",
+            "NATN_CD": "840", "TR_MKET_CD": "00", "INQR_DVSN_CD": "00",
+        }  # fmt: skip
+        _, d = self._get("/uapi/overseas-stock/v1/trading/inquire-present-balance", "CTRP6504R", p)
+        usd = next((r for r in d.get("output2") or [] if r.get("crcy_cd") == "USD"), None)
+        return Decimal(usd.get("frcr_dncl_amt_2") or "0") if usd else Decimal(0)
 
     def closes(self, ticker: str, ex: str) -> list[tuple[date, Decimal]]:
         """최근 100거래일 종가(수정주가), 오래된 것부터. ex: 잔고의 거래소 코드(NASD · NYSE · AMEX). 시세 조회라 계좌를 쓰지 않는다."""
@@ -284,11 +295,13 @@ def _corr(a: dict, b: dict) -> tuple[float, int] | None:
     return sxy / math.sqrt(sxx * syy), len(days)
 
 
-def portfolio(held: dict, closes: dict, stops: dict) -> dict:
+def portfolio(held: dict, closes: dict, stops: dict, cash: Decimal | None = None) -> dict:
     """내 종목 한 장에 실을 %만 계산한다(세면 나오는 숫자. 사라 · 팔아라는 없다).
-    held: {티커: {"qty", "avg", "now"}}(KIS 잔고), closes: {티커: [(날, 종가)]}, stops: {티커: 계획의 손절가}.
-    값: {"holdings": [{"ticker", "weight", "day_pct", "vs_avg_pct", "to_stop_pct"}](비중 큰 순),
-         "top1", "top3"(비중 %), "n_eff"(실질 종목 수 = 1 ÷ Σ비중²), "pairs": [{"a", "b", "corr", "days"}](상관 ≥ TOGETHER),
+    held: {티커: {"qty", "avg", "now"}}(KIS 잔고), closes: {티커: [(날, 종가)]}, stops: {티커: 계획의 손절가},
+    cash: 달러 예수금(모르면 None → 주식끼리 100%).
+    값: {"holdings": [{"ticker", "weight", "day_pct", "vs_avg_pct", "to_stop_pct"}](비중 큰 순, 주식 + 현금 = 100),
+         "cash_pct"(달러 현금 비중, 모르면 null), "top1", "top3"(보이는 비중 %),
+         "n_eff"(실질 종목 수 = 1 ÷ Σ(주식끼리 비중)². 현금은 세지 않는다), "pairs": [{"a", "b", "corr", "days"}](상관 ≥ TOGETHER),
          "loose"(그보다 약한 짝 수), "unpriced"(현재가도 종가도 없어 비중에서 뺀 티커)}. 수량 · 금액 · 가격은 나가지 않는다."""
     from onto.queries import _pct
 
@@ -300,8 +313,9 @@ def portfolio(held: dict, closes: dict, stops: dict) -> dict:
         else:
             unpriced.append(t)
     value = {t: held[t]["qty"] * p for t, p in price.items()}
-    total = sum(value.values())
-    share = {t: v / total for t, v in value.items()} if total else {}
+    stocks = sum(value.values())
+    total = stocks + (cash or 0)
+    share = {t: v / total for t, v in value.items()} if total else {}  # 보이는 비중(현금 포함 전체 중)
     rows = []
     for t in sorted(share, key=lambda t: (-share[t], t)):
         c = closes.get(t) or []
@@ -323,17 +337,24 @@ def portfolio(held: dict, closes: dict, stops: dict) -> dict:
             else:
                 loose += 1
     ws = sorted((float(s) for s in share.values()), reverse=True)
+    among = [float(v / stocks) for v in value.values()] if stocks else []  # 주식끼리 비중
     return {
-        "holdings": rows, "top1": round(ws[0] * 100, 2) if ws else None, "top3": round(sum(ws[:3]) * 100, 2) if ws else None,
-        "n_eff": round(1 / sum(w * w for w in ws), 1) if ws else None,
+        "holdings": rows, "cash_pct": round(float(cash / total * 100), 2) if cash is not None and total else None,
+        "top1": round(ws[0] * 100, 2) if ws else None, "top3": round(sum(ws[:3]) * 100, 2) if ws else None,
+        "n_eff": round(1 / sum(w * w for w in among), 1) if among else None,
         "pairs": sorted(pairs, key=lambda p: -p["corr"]), "loose": loose, "unpriced": sorted(unpriced),
     }  # fmt: skip
 
 
 def snapshot(conn, kis, today: date) -> dict:
     """잔고 · 일별 종가를 읽어 portfolio()의 %를 그날 한 줄로 portfolio_day에 적는다(같은 날 다시 돌리면 덮어쓴다).
-    kis: holdings(), closes(티커, 거래소)를 가진 것(시험은 가짜). 한 종목 시세를 못 읽으면 그 종목은 등락 · 상관 없이 간다."""
+    kis: holdings(), closes(티커, 거래소), cash()를 가진 것(시험은 가짜). 한 종목 시세를 못 읽으면 그 종목은 등락 · 상관 없이,
+    달러 예수금을 못 읽으면 현금 없이(cash_pct null) 간다."""
     held = {t.upper(): h for t, h in kis.holdings().items()}
+    try:
+        cash = kis.cash()
+    except (RuntimeError, requests.RequestException):
+        cash = None
     closes = {}
     for t, h in held.items():
         try:
@@ -341,7 +362,7 @@ def snapshot(conn, kis, today: date) -> dict:
         except (RuntimeError, requests.RequestException):
             closes[t] = []
     stops = {p["ticker"].upper(): p["stop"] for p in plans.list_plans(conn, "open") if p["ticker"]}
-    body = portfolio(held, closes, stops)
+    body = portfolio(held, closes, stops, cash)
     conn.execute(
         "INSERT INTO portfolio_day (day, body) VALUES (%s, %s) "
         "ON CONFLICT (day) DO UPDATE SET body = EXCLUDED.body, made = now()",

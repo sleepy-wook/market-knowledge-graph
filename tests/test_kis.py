@@ -222,15 +222,20 @@ def wiggle(i):
 
 
 class FakeKisDaily(FakeKis):
-    def __init__(self, held, closes):
+    def __init__(self, held, closes, cash=0):
         super().__init__()
         self.held = {
             t: {"qty": D(str(q)), "avg": D(str(a)), "now": D(str(n)), "ex": "NASD"} for t, (q, a, n) in held.items()
         }
-        self._closes = closes
+        self._closes, self._cash = closes, cash
 
     def closes(self, ticker, ex):
         return self._closes.get(ticker, [])
+
+    def cash(self):
+        if isinstance(self._cash, Exception):
+            raise self._cash
+        return self._cash
 
 
 def test_m1_weights_concentration_and_percentages():
@@ -251,6 +256,11 @@ def test_m1_weights_concentration_and_percentages():
         "2.0", "-10.0", "25.0", None, None,
     )  # fmt: skip
     assert set(ccc) == {"ticker", "weight", "day_pct", "vs_avg_pct", "to_stop_pct"}  # 수량 · 금액 · 가격 없음
+    assert got["cash_pct"] is None  # 현금을 모르면 주식끼리 100%
+    # 달러 현금(주식 평가액과 같은 금액)을 넣으면 주식 + 현금이 100%, 실질 종목 수는 주식끼리라 그대로
+    got = portfolio(held, closes, {"CCC": D("90")}, cash=D("4000.05"))
+    assert got["cash_pct"] == 50.0 and abs(sum(r["weight"] for r in got["holdings"]) + got["cash_pct"] - 100) <= 0.1
+    assert (got["holdings"][0]["weight"], got["top1"], got["top3"], got["n_eff"]) == (30.0, 30.0, 50.0, 2.2)
 
 
 def test_m2_moving_together_needs_enough_shared_days():
@@ -279,8 +289,9 @@ def test_m3_one_row_per_day_and_stops_come_from_plans(plan):
     kis = FakeKisDaily({"KLAC": (4, 151, 150), "AAA": (1, 50, 50)}, {"KLAC": series(wiggle)})
     plans.record_trade(plan, KLAC, "buy", 151, qty=4, on=date(2026, 12, 8))
     snapshot(plan, kis, date(2026, 12, 9))
-    kis.held["AAA"]["qty"] = D(12)
+    kis.held["AAA"]["qty"], kis._cash = D(12), RuntimeError("KIS 응답 오류")  # 현금을 못 읽어도 주식 비중은 나온다
     body = snapshot(plan, kis, date(2026, 12, 9))
+    assert body["cash_pct"] is None
     rows = plan.execute("SELECT day, body FROM portfolio_day").fetchall()
     assert len(rows) == 1 and rows[0]["body"] == body  # 같은 날 다시 돌리면 덮어쓴다
     assert [(h["ticker"], h["weight"], h["to_stop_pct"]) for h in body["holdings"]] == [
@@ -300,9 +311,8 @@ def test_m4_m6_public_api_has_percentages_only(plan):
         "day": None, "reason": "잔고를 아직 읽지 않았습니다.", "holdings": [], "pairs": [], "moved": [],
     }  # fmt: skip
     plans.record_trade(plan, KLAC, "buy", 151, qty=40, on=date(2026, 12, 8))
-    snapshot(
-        plan, FakeKisDaily({"KLAC": (40, 151, 163.37), "AAA": (7, 10, 20)}, {"KLAC": series(wiggle)}), date.today()
-    )
+    kis = FakeKisDaily({"KLAC": (40, 151, 163.37), "AAA": (7, 10, 20)}, {"KLAC": series(wiggle)}, cash=D("12345.67"))
+    snapshot(plan, kis, date.today())
     plan.commit()
     got = web.get("/api/plans").json()
 
@@ -316,6 +326,32 @@ def test_m4_m6_public_api_has_percentages_only(plan):
     assert not keys(got) & {"qty", "shares", "avg", "now", "price_now", "value", "amount", "total"}
     assert got["mine"]["day"] == str(date.today()) and got["mine"]["holdings"][0]["name"] == "KLA CORP"
     assert "163.37" not in web.get("/api/plans").text and "40" not in str(got["mine"])
+    assert got["mine"]["cash_pct"] == 64.91 and "12345" not in web.get("/api/plans").text  # 현금도 %로만
+
+
+def test_client_reads_usd_cash(tmp_path):
+    token = tmp_path / "token.json"
+    token.write_text(
+        json.dumps({"access_token": "tok", "expires_at": (datetime.now() + timedelta(hours=3)).isoformat()})
+    )
+    calls = []
+    body = {"rt_cd": "0", "output2": [{"crcy_cd": "JPY", "frcr_dncl_amt_2": "9"},
+                                      {"crcy_cd": "USD", "frcr_dncl_amt_2": "53523.720000"}]}  # fmt: skip
+
+    class Http:
+        @staticmethod
+        def get(url, headers, params, timeout):
+            calls.append((url, headers["tr_id"], params["NATN_CD"], params["CANO"]))
+            return _Resp(body)
+
+    kis = KisClient("k", "s", "1234567801", token, http=Http)
+    assert kis.cash() == D("53523.72")
+    assert calls == [(
+        "https://openapi.koreainvestment.com:9443/uapi/overseas-stock/v1/trading/inquire-present-balance",
+        "CTRP6504R", "840", "12345678",
+    )]  # fmt: skip
+    body["output2"] = []
+    assert kis.cash() == D(0)  # 달러 줄이 없으면 0
 
 
 def test_m5_moved_indicator_with_my_companys_10k_quote(plan):

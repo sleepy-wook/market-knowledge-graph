@@ -108,8 +108,9 @@ def main(argv: list[str] | None = None) -> None:
                 conn.rollback()
         head = f"{date.today()} sync-kis" + ("(dry-run, 적지 않음)" if args.dry_run else "")
         print(f"{head}: " + ("; ".join(done) if done else "바뀐 것 없음"))
-        weights = ", ".join(f"{h['ticker']} {h['weight']}%" for h in mine["holdings"])
-        print(f"내 종목 한 장: {weights or '보유 없음'}; 같이 움직이는 짝 {len(mine['pairs'])}")
+        weights = ", ".join(f"{h['ticker']} {h['weight']}%" for h in mine["holdings"]) or "보유 종목 없음"
+        cash = f"{mine['cash_pct']}%" if mine["cash_pct"] is not None else "못 읽음"
+        print(f"내 종목 한 장: {weights}; 달러 현금 {cash}; 같이 움직이는 짝 {len(mine['pairs'])}")
         return
     if args.cmd == "flow-sync":
         from onto import flow

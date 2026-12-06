@@ -52,6 +52,8 @@ ol.log .note { display: block; color: var(--dim); font-size: 13px; overflow-wrap
 .stack { display: flex; height: 10px; border-radius: 5px; overflow: hidden; margin: 14px 0 4px; background: var(--track); gap: 2px; }
 .stack i { display: block; background: var(--gold); min-width: 2px; }
 .stack i:nth-child(2n) { background: var(--star); } .stack i:nth-child(3n) { background: var(--blue); }
+.stack i.cash { background: var(--dim); opacity: .45; }
+table.hold tr.cash td { color: var(--dim); }
 table.hold { width: 100%; border-collapse: collapse; margin: 10px 0 0; font-size: 14px; font-variant-numeric: tabular-nums; }
 table.hold th { text-align: right; font-weight: 400; font-size: 13px; color: var(--dim); padding: 6px 0 6px 10px; border-bottom: 1px solid var(--line); }
 table.hold th:first-child, table.hold td:first-child { text-align: left; padding-left: 0; }
@@ -82,7 +84,7 @@ table.hold .none { color: var(--dim); }
   <div id="app"><p class="empty">불러오는 중</p></div>
   <footer class="note">
     <p>수량과 금액은 공개하지 않습니다. 나눠 산 것은 비중(%)으로만 보입니다. 개인 기록이며 투자 권유가 아닙니다.</p>
-    <p>맨 위 비중은 증권사 잔고로 하루 한 번 계산합니다. 같이 움직이는 정도는 최근 100거래일 일별 수익률의 상관입니다.</p>
+    <p>맨 위 비중은 증권사 잔고(미국 주식과 달러 현금)로 하루 한 번 계산합니다. 같이 움직이는 정도는 최근 100거래일 일별 수익률의 상관입니다.</p>
     <p>현재가와 차트는 TradingView 위젯입니다(미국 주식 약 15분 지연).</p>
   </footer>
 </main>
@@ -201,6 +203,7 @@ function mineBox(m) {
   const stack = el("div", "stack");
   stack.setAttribute("aria-hidden", "true");
   m.holdings.forEach((r) => { const i = el("i"); i.style.flex = String(r.weight); i.title = `${r.ticker} ${r.weight}%`; stack.append(i); });
+  if (m.cash_pct) { const i = el("i", "cash"); i.style.flex = String(m.cash_pct); i.title = `달러 현금 ${m.cash_pct}%`; stack.append(i); }
   box.append(stack);
 
   const t = el("table", "hold");
@@ -220,19 +223,27 @@ function mineBox(m) {
     tr.append(name, el("td", "", r.weight.toFixed(1) + "%"), cell(r.day_pct), cell(r.vs_avg_pct, "hide-sm"), cell(r.to_stop_pct, "", "손절가 없음"));
     t.append(tr);
   }
+  if (m.cash_pct != null) {
+    const tr = el("tr", "cash");
+    const name = el("td");
+    name.append(el("b", "", "달러 현금"));
+    tr.append(name, el("td", "", m.cash_pct.toFixed(1) + "%"), el("td", "", "-"), el("td", "hide-sm", "-"), el("td", "", "-"));
+    t.append(tr);
+  }
   box.append(t);
 
   const facts = el("ul", "facts");
   const n = m.holdings.length;
   facts.append(el("li", "", n >= 3
-    ? `1위 ${m.top1.toFixed(1)}%, 상위 3종목 ${m.top3.toFixed(1)}%. ${n}종목이지만 비중으로 보면 ${m.n_eff}종목을 들고 있는 것과 같습니다.`
-    : `1위 ${m.top1.toFixed(1)}%. ${n}종목이지만 비중으로 보면 ${m.n_eff}종목을 들고 있는 것과 같습니다.`));
+    ? `주식 1위 ${m.top1.toFixed(1)}%, 상위 3종목 ${m.top3.toFixed(1)}%. 주식 ${n}종목이지만 비중으로 보면 ${m.n_eff}종목을 들고 있는 것과 같습니다.`
+    : `주식 1위 ${m.top1.toFixed(1)}%. 주식 ${n}종목이지만 비중으로 보면 ${m.n_eff}종목을 들고 있는 것과 같습니다.`));
   if (n > 1) {
     if (m.pairs.length) m.pairs.forEach((p) => facts.append(el("li", "", `${p.a}와 ${p.b}는 같이 움직였습니다(상관 ${p.corr.toFixed(2)}, ${p.days}거래일).`)));
     else facts.append(el("li", "", "상관 0.7 이상으로 같이 움직인 짝은 없습니다."));
     if (m.pairs.length && m.loose) facts.append(el("li", "dim", `그보다 약하게 움직인 짝 ${m.loose}개`));
   }
   if (m.unpriced.length) facts.append(el("li", "dim", `가격을 못 읽어 비중에서 뺀 종목: ${m.unpriced.join(", ")}`));
+  if (m.cash_pct == null) facts.append(el("li", "dim", "달러 현금을 읽지 못해 주식끼리 나눈 비중입니다."));
   box.append(facts);
 
   if (m.moved.length) {
