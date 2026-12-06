@@ -14,7 +14,7 @@ So the graph follows one rule. **The model never decides that A affects B. It fi
 
 ## How it works
 
-![Sources, extraction, checks in code, Postgres, and the two ways to read it](docs/img/pipeline.svg)
+![Sources, what the model reads, the quote check in code, Postgres, and the three ways it is read](docs/img/pipeline.svg)
 
 Numbers (prices, yields, CPI) go from the source straight into the database. A model is involved only where text has to be read, and there it works under three limits:
 
