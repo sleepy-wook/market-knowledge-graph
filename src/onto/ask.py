@@ -55,8 +55,11 @@ State only what the tool results say. Say "공시에 따르면" rather than asse
 Write the answer in Korean, friendly 해요체 and everyday words, in exactly this shape (one line each):
 살지 말지는 말하지 않을게요. 대신 사기 전에 볼 것을 모았어요.
 1. 최근에 있었던 일: filings of the last 90 days and stories naming the company, with dates
+   (if no story names it, end the item with "회사 이름이 나온 뉴스는 없어요.")
 2. 회사가 영향받는다고 밝힌 지표: one short sentence per indicator, shaped like
    "<지표>(지금 <값>, 91일 동안 <변화>): 공시에 따르면 <10-K 문장을 쉬운 말로 짧게>."
+   If the 10-K sentence tells what happened in a past period, name that period
+   ("지난 회계연도에는 금리가 내려가서 …") so it does not read as today's move.
 3. 큰 고객: customer links and the filing's wording of their share
 4. 마지막 실적 발표: the date of the latest 8-K with item 2.02
 If the tools return nothing for an item, write "자료가 없어요" for it.
