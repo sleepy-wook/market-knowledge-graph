@@ -1,8 +1,9 @@
 """선택 부품: 한국투자증권(KIS) 잔고 · 체결 내역을 읽어 '샀다 · 팔았다'를 자동으로 적는다.
 
 핵심(plans.py)은 KIS 없이 말로 적는 것만으로 돈다. 이 파일은 KIS 키가 있는 사람만 쓴다(`onto sync-kis`).
-읽기 전용이다: 잔고(TTTS3012R)와 주문체결내역(TTTS3035R)만 부르고 주문 API는 없다.
+읽기 전용이다: 잔고(TTTS3012R) · 주문체결내역(TTTS3035R) · 일별 시세(HHDFS76240000)만 부르고 주문 API는 없다.
 체결 하나가 기록 한 줄이 된다(날짜 · 체결가 · 수량 · 주문번호). 수량은 장부에만 남고 공개 화면에는 비중(%)으로 나간다.
+같은 실행에서 내 종목 한 장(비중 · 쏠림 · 같이 움직이는 짝 · 손절까지, %만)을 portfolio_day에 하루 한 줄 적는다(snapshot).
 
 규칙
 - 계획이 기다림인데 잔고에 그 종목이 있다 → 지금 들고 있는 물량이 시작된 체결부터 하나씩 '샀음' · '팔았음'
@@ -15,25 +16,37 @@
 """
 
 import json
+import math
 import os
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from itertools import pairwise
 from pathlib import Path
 
 import requests
+from psycopg.types.json import Jsonb
 
 from onto import plans
 
 DOMAIN = "https://openapi.koreainvestment.com:9443"
 NOTE = "KIS 자동 기록"
 LOOKBACK = timedelta(days=365)  # 계획보다 먼저 산 물량의 시작을 찾으러 거슬러 가는 기간
+EXCD = {"NASD": "NAS", "NYSE": "NYS", "AMEX": "AMS"}  # 잔고의 거래소 코드 → 시세 조회의 거래소 코드
+MIN_DAYS = 60  # 두 종목이 함께 잰 수익률 날이 이보다 적으면 상관을 내지 않는다
+TOGETHER = 0.7  # 상관이 이 이상이면 '같이 움직이는 짝'
 
 
 class KisClient:
     """토큰 파일은 {"access_token", "expires_at"(ISO)} 모양. 다른 프로그램(주식 MCP)과 같은 파일을 쓰면 발급이 늘지 않는다."""
 
     def __init__(self, app_key: str, app_secret: str, account_no: str, token_file: Path, http=requests):
-        self.key, self.secret, self.account, self.token_file, self.http = app_key, app_secret, account_no, token_file, http
+        self.key, self.secret, self.account, self.token_file, self.http = (
+            app_key,
+            app_secret,
+            account_no,
+            token_file,
+            http,
+        )
 
     @classmethod
     def from_env(cls, env=None) -> "KisClient":
@@ -69,26 +82,30 @@ class KisClient:
         self.token_file.write_text(json.dumps({"access_token": d["access_token"], "expires_at": expires.isoformat()}))
         return d["access_token"]
 
+    def _get(self, path: str, tr_id: str, params: dict, cont: str = ""):
+        r = self.http.get(
+            f"{DOMAIN}{path}",
+            headers={
+                "authorization": f"Bearer {self._token()}",
+                "appkey": self.key,
+                "appsecret": self.secret,
+                "tr_id": tr_id,
+                "tr_cont": cont,
+            },
+            params=params,
+            timeout=20,
+        )
+        r.raise_for_status()
+        d = r.json()
+        if d.get("rt_cd") != "0":
+            raise RuntimeError(f"KIS 응답 오류: {d.get('msg1', '')}")
+        return r, d
+
     def _pages(self, path: str, tr_id: str, params: dict, max_pages: int = 50):
         params = {"CANO": self.account[:8], "ACNT_PRDT_CD": self.account[8:], **params}
         cont = ""
         for _ in range(max_pages):
-            r = self.http.get(
-                f"{DOMAIN}{path}",
-                headers={
-                    "authorization": f"Bearer {self._token()}",
-                    "appkey": self.key,
-                    "appsecret": self.secret,
-                    "tr_id": tr_id,
-                    "tr_cont": cont,
-                },
-                params=params,
-                timeout=20,
-            )
-            r.raise_for_status()
-            d = r.json()
-            if d.get("rt_cd") != "0":
-                raise RuntimeError(f"KIS 응답 오류: {d.get('msg1', '')}")
+            r, d = self._get(path, tr_id, params, cont)
             yield d
             if r.headers.get("tr_cont") not in ("F", "M"):
                 return
@@ -97,7 +114,7 @@ class KisClient:
         raise RuntimeError("KIS 내역이 너무 많다. 기간을 줄여야 한다")
 
     def holdings(self) -> dict[str, dict]:
-        """지금 가진 미국 종목 → {"qty": 수량, "avg": 평균 매입가, "now": 현재가(KIS가 주는 값, 없으면 0)}."""
+        """지금 가진 미국 종목 → {"qty": 수량, "avg": 평균 매입가, "now": 현재가(KIS가 주는 값, 없으면 0), "ex": 거래소}."""
         held = {}
         for ex in ("NASD", "NYSE", "AMEX"):  # NASD가 다른 거래소 보유분까지 주기도 한다 → 티커로 합친다
             p = {"OVRS_EXCG_CD": ex, "TR_CRCY_CD": "USD", "CTX_AREA_FK200": "", "CTX_AREA_NK200": ""}
@@ -106,8 +123,16 @@ class KisClient:
                     qty = Decimal(r.get("ovrs_cblc_qty") or "0")
                     if qty > 0:
                         avg, now = Decimal(r.get("pchs_avg_pric") or "0"), Decimal(r.get("now_pric2") or "0")
-                        held[r["ovrs_pdno"].upper()] = {"qty": qty, "avg": avg, "now": now}
+                        where = r.get("ovrs_excg_cd") or ex
+                        held[r["ovrs_pdno"].upper()] = {"qty": qty, "avg": avg, "now": now, "ex": where}
         return held
+
+    def closes(self, ticker: str, ex: str) -> list[tuple[date, Decimal]]:
+        """최근 100거래일 종가(수정주가), 오래된 것부터. ex: 잔고의 거래소 코드(NASD · NYSE · AMEX). 시세 조회라 계좌를 쓰지 않는다."""
+        p = {"AUTH": "", "EXCD": EXCD.get(ex, "NAS"), "SYMB": ticker, "GUBN": "0", "BYMD": "", "MODP": "1"}
+        _, d = self._get("/uapi/overseas-price/v1/quotations/dailyprice", "HHDFS76240000", p)
+        rows = [(r.get("xymd"), Decimal(r.get("clos") or "0")) for r in d.get("output2") or []]
+        return sorted((datetime.strptime(day, "%Y%m%d").date(), c) for day, c in rows if day and c > 0)
 
     def fills(self, start: date, end: date) -> list[dict]:
         """체결된 주문, 오래된 것부터. 날짜는 현지 주문일.
@@ -132,14 +157,16 @@ class KisClient:
                 qty = Decimal(r.get("ft_ccld_qty") or "0")
                 side = {"01": "sell", "02": "buy"}.get(r.get("sll_buy_dvsn_cd"))
                 if qty > 0 and side:
-                    out.append({
-                        "date": datetime.strptime(r["ord_dt"], "%Y%m%d").date(),
-                        "side": side,
-                        "ticker": r["pdno"].upper(),
-                        "qty": qty,
-                        "price": Decimal(r["ft_ccld_unpr3"]),
-                        "ref": f"{r['ord_dt']}-{r.get('odno', '')}",
-                    })
+                    out.append(
+                        {
+                            "date": datetime.strptime(r["ord_dt"], "%Y%m%d").date(),
+                            "side": side,
+                            "ticker": r["pdno"].upper(),
+                            "qty": qty,
+                            "price": Decimal(r["ft_ccld_unpr3"]),
+                            "ref": f"{r['ord_dt']}-{r.get('odno', '')}",
+                        }
+                    )
         return out
 
 
@@ -192,7 +219,9 @@ def sync(conn, kis, today: date) -> list[str]:
                 i = _position_start(fs, have["qty"])
                 if i is None:  # 거슬러 간 기간 안에서 시작을 못 찾음
                     price = have["avg"].quantize(Decimal("0.01"))
-                    plans.record_trade(conn, p["cik"], "buy", price, qty=have["qty"], on=today, note=f"{NOTE}(잔고 평균 매입가)")
+                    plans.record_trade(
+                        conn, p["cik"], "buy", price, qty=have["qty"], on=today, note=f"{NOTE}(잔고 평균 매입가)"
+                    )
                     done.append(f"{t} 샀음 {price} ({today}, 잔고 평균 매입가)")
                     continue
                 new = fs[i:]
@@ -210,7 +239,9 @@ def sync(conn, kis, today: date) -> list[str]:
                 done.append(f"{t} 잔고에 없는데 매도 체결을 못 찾음 → 적지 않음(말로 적어야 함)")
             continue
         else:
-            by_hand = [e["happened"] for e in mine if e["ref"] is None]  # 손으로(또는 잔고 평균으로) 적은 날까지는 이미 반영된 것
+            by_hand = [
+                e["happened"] for e in mine if e["ref"] is None
+            ]  # 손으로(또는 잔고 평균으로) 적은 날까지는 이미 반영된 것
             since = max(by_hand) + timedelta(days=1) if by_hand else mine[0]["happened"]
             seen = {e["ref"] for e in mine}
             new = [f for f in fs if f["date"] >= since and f["ref"] not in seen]
@@ -223,10 +254,97 @@ def sync(conn, kis, today: date) -> list[str]:
             except ValueError as e:
                 done.append(f"{t} {f['date']} 체결을 적지 못함: {e}")
                 break
-            done.append(f"{t} {'샀음' if f['side'] == 'buy' else '팔았음'} {plans._price('체결가', f['price'])} ({f['date']})")
+            done.append(
+                f"{t} {'샀음' if f['side'] == 'buy' else '팔았음'} {plans._price('체결가', f['price'])} ({f['date']})"
+            )
             if status == "closed":
                 done.append(f"{t} 다 팔아 끝남")
                 break
         if status == "holding" and not have:
             done.append(f"{t} 잔고에 없는데 매도 체결을 못 찾음 → 적지 않음(말로 적어야 함)")
     return done
+
+
+def _returns(closes: list) -> dict:
+    """날마다 전날 종가 대비 수익률. closes: [(날, 종가)] 오래된 것부터."""
+    return {d: float(c / p - 1) for (_, p), (d, c) in pairwise(closes)}
+
+
+def _corr(a: dict, b: dict) -> tuple[float, int] | None:
+    """두 종목이 함께 잰 날들의 수익률 상관(피어슨)과 그 날 수. 날이 MIN_DAYS보다 적거나 한쪽이 안 움직였으면 None."""
+    days = sorted(set(a) & set(b))
+    if len(days) < MIN_DAYS:
+        return None
+    x, y = [a[d] for d in days], [b[d] for d in days]
+    mx, my = sum(x) / len(x), sum(y) / len(y)
+    sxy = sum((i - mx) * (j - my) for i, j in zip(x, y))
+    sxx, syy = sum((i - mx) ** 2 for i in x), sum((j - my) ** 2 for j in y)
+    if not sxx or not syy:
+        return None
+    return sxy / math.sqrt(sxx * syy), len(days)
+
+
+def portfolio(held: dict, closes: dict, stops: dict) -> dict:
+    """내 종목 한 장에 실을 %만 계산한다(세면 나오는 숫자. 사라 · 팔아라는 없다).
+    held: {티커: {"qty", "avg", "now"}}(KIS 잔고), closes: {티커: [(날, 종가)]}, stops: {티커: 계획의 손절가}.
+    값: {"holdings": [{"ticker", "weight", "day_pct", "vs_avg_pct", "to_stop_pct"}](비중 큰 순),
+         "top1", "top3"(비중 %), "n_eff"(실질 종목 수 = 1 ÷ Σ비중²), "pairs": [{"a", "b", "corr", "days"}](상관 ≥ TOGETHER),
+         "loose"(그보다 약한 짝 수), "unpriced"(현재가도 종가도 없어 비중에서 뺀 티커)}. 수량 · 금액 · 가격은 나가지 않는다."""
+    from onto.queries import _pct
+
+    price, unpriced = {}, []
+    for t, h in held.items():
+        last = (closes.get(t) or [(None, Decimal(0))])[-1][1]
+        if h.get("now") or last:
+            price[t] = h.get("now") or last
+        else:
+            unpriced.append(t)
+    value = {t: held[t]["qty"] * p for t, p in price.items()}
+    total = sum(value.values())
+    share = {t: v / total for t, v in value.items()} if total else {}
+    rows = []
+    for t in sorted(share, key=lambda t: (-share[t], t)):
+        c = closes.get(t) or []
+        rows.append({
+            "ticker": t, "weight": round(float(share[t] * 100), 2),
+            "day_pct": _pct(c[-1][1], c[-2][1]) if len(c) >= 2 else None,
+            "vs_avg_pct": _pct(price[t], held[t].get("avg")),
+            "to_stop_pct": _pct(stops[t], price[t]) if stops.get(t) else None,
+        })  # fmt: skip
+    rets = {t: _returns(closes.get(t) or []) for t in share}
+    pairs, loose = [], 0
+    for i, a in enumerate(rows):
+        for b in rows[i + 1 :]:
+            got = _corr(rets[a["ticker"]], rets[b["ticker"]])
+            if got is None:
+                continue
+            if got[0] >= TOGETHER:
+                pairs.append({"a": a["ticker"], "b": b["ticker"], "corr": round(got[0], 2), "days": got[1]})
+            else:
+                loose += 1
+    ws = sorted((float(s) for s in share.values()), reverse=True)
+    return {
+        "holdings": rows, "top1": round(ws[0] * 100, 2) if ws else None, "top3": round(sum(ws[:3]) * 100, 2) if ws else None,
+        "n_eff": round(1 / sum(w * w for w in ws), 1) if ws else None,
+        "pairs": sorted(pairs, key=lambda p: -p["corr"]), "loose": loose, "unpriced": sorted(unpriced),
+    }  # fmt: skip
+
+
+def snapshot(conn, kis, today: date) -> dict:
+    """잔고 · 일별 종가를 읽어 portfolio()의 %를 그날 한 줄로 portfolio_day에 적는다(같은 날 다시 돌리면 덮어쓴다).
+    kis: holdings(), closes(티커, 거래소)를 가진 것(시험은 가짜). 한 종목 시세를 못 읽으면 그 종목은 등락 · 상관 없이 간다."""
+    held = {t.upper(): h for t, h in kis.holdings().items()}
+    closes = {}
+    for t, h in held.items():
+        try:
+            closes[t] = kis.closes(t, h.get("ex") or "NASD")
+        except (RuntimeError, requests.RequestException):
+            closes[t] = []
+    stops = {p["ticker"].upper(): p["stop"] for p in plans.list_plans(conn, "open") if p["ticker"]}
+    body = portfolio(held, closes, stops)
+    conn.execute(
+        "INSERT INTO portfolio_day (day, body) VALUES (%s, %s) "
+        "ON CONFLICT (day) DO UPDATE SET body = EXCLUDED.body, made = now()",
+        (today, Jsonb(body)),
+    )
+    return body

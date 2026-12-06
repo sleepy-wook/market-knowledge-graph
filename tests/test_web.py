@@ -20,7 +20,7 @@ def test_three_pages_and_no_tool_endpoint(db):
     assert (
         web.post("/mcp").status_code == 404 and web.post("/api/graph").status_code == 405
     )  # 화면만: 도구 길 없음, 읽기만
-    assert web.get("/api/plans").json() == {"plans": []} and web.get("/api/flow").status_code == 404
+    assert web.get("/api/plans").json()["plans"] == [] and web.get("/api/flow").status_code == 404
     full = TestClient(build_server(os.environ["ONTO_TEST_DSN"]).http_app())  # 혼자 켤 때는 도구와 화면이 함께
     assert full.get("/api/graph").status_code == 200
     tools_only = TestClient(

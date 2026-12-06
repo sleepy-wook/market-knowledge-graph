@@ -28,7 +28,14 @@ class FakeKis:
 
 def fill(day, side, qty, price, month=12):
     on = date(2026, month, day)
-    return {"date": on, "side": side, "ticker": "KLAC", "qty": D(str(qty)), "price": D(str(price)), "ref": f"{on}-{side}{qty}"}
+    return {
+        "date": on,
+        "side": side,
+        "ticker": "KLAC",
+        "qty": D(str(qty)),
+        "price": D(str(price)),
+        "ref": f"{on}-{side}{qty}",
+    }
 
 
 @pytest.fixture
@@ -44,7 +51,9 @@ def only(conn, status="all"):
 
 
 def trades(p):
-    return [(e["happened"].day, e["kind"], e["price"], e["weight"]) for e in p["events"] if e["kind"] in ("buy", "sell")]
+    return [
+        (e["happened"].day, e["kind"], e["price"], e["weight"]) for e in p["events"] if e["kind"] in ("buy", "sell")
+    ]
 
 
 def test_each_fill_is_its_own_line_with_weight(plan):
@@ -60,7 +69,9 @@ def test_each_fill_is_its_own_line_with_weight(plan):
 def test_position_bought_before_plan_keeps_real_dates(plan):
     """계획(12-03)보다 먼저 나눠 산 물량: 예전에 사고 다 판 것(10월)은 빼고 지금 물량의 체결만 들어간다."""
     old = [fill(5, "buy", 10, 120, month=10), fill(20, "sell", 10, 130, month=10)]
-    kis = FakeKis({"KLAC": (100, 171.975)}, old + [fill(16, "buy", 50, 187.87, month=11), fill(25, "buy", 50, 156.08, month=11)])
+    kis = FakeKis(
+        {"KLAC": (100, 171.975)}, old + [fill(16, "buy", 50, 187.87, month=11), fill(25, "buy", 50, 156.08, month=11)]
+    )
     sync(plan, kis, date(2026, 12, 4))
     p = only(plan)
     assert [(e["happened"], e["price"], e["weight"]) for e in p["events"] if e["kind"] == "buy"] == [
@@ -71,7 +82,9 @@ def test_position_bought_before_plan_keeps_real_dates(plan):
 
 
 def test_start_not_found_uses_balance_average(plan):
-    assert sync(plan, FakeKis({"KLAC": (7, 140.2512)}), date(2026, 12, 4)) == ["KLAC 샀음 140.25 (2026-12-04, 잔고 평균 매입가)"]
+    assert sync(plan, FakeKis({"KLAC": (7, 140.2512)}), date(2026, 12, 4)) == [
+        "KLAC 샀음 140.25 (2026-12-04, 잔고 평균 매입가)"
+    ]
     p = only(plan)
     assert "잔고 평균 매입가" in p["events"][-1]["note"] and p["shares"] == D("7")
     later = FakeKis({"KLAC": (10, 143)}, [fill(4, "buy", 99, 1), fill(7, "buy", 3, 150)])  # 12-04까지는 이미 반영된 것
@@ -102,7 +115,9 @@ def test_spoken_buy_without_qty_closes_only_when_gone(plan):
     plans.record_trade(plan, KLAC, "buy", 151, on=date(2026, 12, 8))  # 말로 적음: 수량 모름
     part = [fill(15, "sell", 2, 170)]
     assert sync(plan, FakeKis({"KLAC": (2, 151)}, part), date(2026, 12, 16)) == []  # 아직 잔고에 있음
-    assert sync(plan, FakeKis({}, part + [fill(20, "sell", 2, 186)]), date(2026, 12, 21)) == ["KLAC 팔았음 178 (2026-12-20)"]
+    assert sync(plan, FakeKis({}, part + [fill(20, "sell", 2, 186)]), date(2026, 12, 21)) == [
+        "KLAC 팔았음 178 (2026-12-20)"
+    ]
     assert only(plan)["status"] == "closed"
 
 
@@ -133,11 +148,25 @@ class _Resp:
 
 def test_client_reads_fills_across_pages_with_cached_token(tmp_path):
     token = tmp_path / "token.json"
-    token.write_text(json.dumps({"access_token": "tok", "expires_at": (datetime.now() + timedelta(hours=3)).isoformat()}))
-    row = {"ord_dt": "20261208", "odno": "0030", "sll_buy_dvsn_cd": "02", "pdno": "klac", "ft_ccld_qty": "3", "ft_ccld_unpr3": "151.0000"}
+    token.write_text(
+        json.dumps({"access_token": "tok", "expires_at": (datetime.now() + timedelta(hours=3)).isoformat()})
+    )
+    row = {
+        "ord_dt": "20261208",
+        "odno": "0030",
+        "sll_buy_dvsn_cd": "02",
+        "pdno": "klac",
+        "ft_ccld_qty": "3",
+        "ft_ccld_unpr3": "151.0000",
+    }
     replies = [
         _Resp({"rt_cd": "0", "output": [row], "ctx_area_fk200": "FK", "ctx_area_nk200": "NK"}, "M"),
-        _Resp({"rt_cd": "0", "output": [{**row, "sll_buy_dvsn_cd": "01", "ord_dt": "20261220"}, {**row, "ft_ccld_qty": "0"}]}),
+        _Resp(
+            {
+                "rt_cd": "0",
+                "output": [{**row, "sll_buy_dvsn_cd": "01", "ord_dt": "20261220"}, {**row, "ft_ccld_qty": "0"}],
+            }
+        ),
     ]
     calls = []
 
@@ -172,3 +201,144 @@ def test_settings_can_come_from_another_program(tmp_path, monkeypatch):
     assert (c.key, c.secret, c.account, c.token_file.name) == ("a", "b", "c", "token.json")
     assert "KIS_APP_KEY" not in os.environ and "KIS_APP_KEY" not in conf
     assert holdings_source({}) is None and callable(holdings_source(conf))
+
+
+# 내 종목 한 장: sync-kis가 %만 계산해 portfolio_day에 하루 한 줄, /api/plans의 "mine"으로 나간다
+START = date(2026, 6, 1)
+
+
+def series(steps, n=101, start=100.0):
+    """수익률 steps(i)로 쌓은 일별 종가 n개, 오래된 것부터."""
+    out, p = [], start
+    for i in range(n):
+        if i:
+            p *= 1 + steps(i)
+        out.append((START + timedelta(days=i), D(str(round(p, 6)))))
+    return out
+
+
+def wiggle(i):
+    return 0.01 * ((i * 7) % 5 - 2)
+
+
+class FakeKisDaily(FakeKis):
+    def __init__(self, held, closes):
+        super().__init__()
+        self.held = {
+            t: {"qty": D(str(q)), "avg": D(str(a)), "now": D(str(n)), "ex": "NASD"} for t, (q, a, n) in held.items()
+        }
+        self._closes = closes
+
+    def closes(self, ticker, ex):
+        return self._closes.get(ticker, [])
+
+
+def test_m1_weights_concentration_and_percentages():
+    from onto.kis import portfolio
+
+    held = {t: {"qty": D(q), "avg": D(a), "now": D(n)} for t, (q, a, n) in
+            {"AAA": ("10", "80", "100"), "BBB": ("3", "250", "200"), "CCC": ("24", "100", "100"),
+             "DDD": ("5", "10", "0"), "EEE": ("1", "10", "0")}.items()}  # fmt: skip
+    closes = {"CCC": [(START, D("98")), (START + timedelta(days=1), D("100"))], "DDD": [(START, D("0.01"))]}
+    got = portfolio(held, closes, {"CCC": D("90")})
+    rows = got["holdings"]
+    assert [r["ticker"] for r in rows] == ["CCC", "AAA", "BBB", "DDD"]  # 큰 순서. EEE는 가격이 없어 뺀다
+    assert abs(sum(r["weight"] for r in rows) - 100) <= 0.1 and rows[0]["weight"] == 60.0
+    assert got["unpriced"] == ["EEE"] and rows[-1]["weight"] == 0.0  # DDD: 현재가 0이면 마지막 종가(0.01)
+    assert (got["top1"], got["top3"], got["n_eff"]) == (60.0, 100.0, 2.2)  # 1 ÷ (0.6² + 0.25² + 0.15²) = 2.247
+    ccc, aaa = rows[0], rows[1]
+    assert (ccc["day_pct"], ccc["to_stop_pct"], aaa["vs_avg_pct"], aaa["to_stop_pct"], aaa["day_pct"]) == (
+        "2.0", "-10.0", "25.0", None, None,
+    )  # fmt: skip
+    assert set(ccc) == {"ticker", "weight", "day_pct", "vs_avg_pct", "to_stop_pct"}  # 수량 · 금액 · 가격 없음
+
+
+def test_m2_moving_together_needs_enough_shared_days():
+    from onto.kis import portfolio
+
+    held = {t: {"qty": D(1), "avg": D(1), "now": D(100)} for t in ("AAA", "BBB", "CCC", "NEW")}
+    closes = {
+        "AAA": series(wiggle),
+        "BBB": series(wiggle),
+        "CCC": series(lambda i: -wiggle(i)),
+        "NEW": series(wiggle, n=50),
+    }  # fmt: skip  NEW: 상장한 지 얼마 안 돼 함께 잰 날이 49일
+    got = portfolio(held, closes, {})
+    assert got["pairs"] == [{"a": "AAA", "b": "BBB", "corr": 1.0, "days": 100}]
+    assert got["loose"] == 2  # AAA · CCC와 BBB · CCC는 -1.0, NEW가 낀 짝은 세지도 않는다
+    from onto.kis import _corr, _returns
+
+    assert round(_corr(_returns(closes["AAA"]), _returns(closes["CCC"]))[0], 2) == -1.0
+    one = portfolio({"AAA": held["AAA"]}, closes, {})
+    assert (one["pairs"], one["loose"], one["top1"], one["n_eff"]) == ([], 0, 100.0, 1.0)
+
+
+def test_m3_one_row_per_day_and_stops_come_from_plans(plan):
+    from onto.kis import snapshot
+
+    kis = FakeKisDaily({"KLAC": (4, 151, 150), "AAA": (1, 50, 50)}, {"KLAC": series(wiggle)})
+    plans.record_trade(plan, KLAC, "buy", 151, qty=4, on=date(2026, 12, 8))
+    snapshot(plan, kis, date(2026, 12, 9))
+    kis.held["AAA"]["qty"] = D(12)
+    body = snapshot(plan, kis, date(2026, 12, 9))
+    rows = plan.execute("SELECT day, body FROM portfolio_day").fetchall()
+    assert len(rows) == 1 and rows[0]["body"] == body  # 같은 날 다시 돌리면 덮어쓴다
+    assert [(h["ticker"], h["weight"], h["to_stop_pct"]) for h in body["holdings"]] == [
+        ("AAA", 50.0, None), ("KLAC", 50.0, "-10.0"),  # 비중이 같으면 티커 순
+    ]  # fmt: skip
+
+
+def test_m4_m6_public_api_has_percentages_only(plan):
+    from starlette.testclient import TestClient
+
+    from onto.kis import snapshot
+    from onto.mcp_server import web_app
+
+    web = TestClient(web_app(os.environ["ONTO_TEST_DSN"]))
+    plan.commit()
+    assert web.get("/api/plans").json()["mine"] == {
+        "day": None, "reason": "잔고를 아직 읽지 않았습니다.", "holdings": [], "pairs": [], "moved": [],
+    }  # fmt: skip
+    plans.record_trade(plan, KLAC, "buy", 151, qty=40, on=date(2026, 12, 8))
+    snapshot(
+        plan, FakeKisDaily({"KLAC": (40, 151, 163.37), "AAA": (7, 10, 20)}, {"KLAC": series(wiggle)}), date.today()
+    )
+    plan.commit()
+    got = web.get("/api/plans").json()
+
+    def keys(v):
+        if isinstance(v, dict):
+            return set(v) | set().union(*map(keys, v.values()))
+        if isinstance(v, list):
+            return set().union(*map(keys, v)) if v else set()
+        return set()
+
+    assert not keys(got) & {"qty", "shares", "avg", "now", "price_now", "value", "amount", "total"}
+    assert got["mine"]["day"] == str(date.today()) and got["mine"]["holdings"][0]["name"] == "KLA CORP"
+    assert "163.37" not in web.get("/api/plans").text and "40" not in str(got["mine"])
+
+
+def test_m5_moved_indicator_with_my_companys_10k_quote(plan):
+    from onto.kis import snapshot
+    from onto.queries import mine
+
+    today = date(2026, 12, 3)
+    plan.execute("INSERT INTO series VALUES ('brent', '브렌트유', '$', 'EIA', 'https://eia.gov'), "
+                 "('y2', '2년물 금리', '%', 'FRED', 'https://fred.stlouisfed.org')")  # fmt: skip
+    for i in range(500):
+        d = today - timedelta(days=499 - i)
+        jump = 20 if i >= 470 else 0  # 브렌트만 마지막 30일에 크게 뛴다
+        plan.execute("INSERT INTO observation VALUES ('brent', %s, %s, %s), ('y2', %s, %s, %s)",
+                     (d, 80 + 0.001 * i + jump, d, d, 4 + 0.001 * i, d))  # fmt: skip
+    plan.execute("INSERT INTO filing VALUES ('0000319201-26-000027', '10-K', '2026-08-06', '{}', 'klac-20260630.htm')")
+    plan.execute("INSERT INTO filing_company VALUES ('0000319201-26-000027', %s)", (KLAC,))
+    for s, q in (("brent", "Higher energy costs could raise our expenses."), ("y2", "Rates affect our borrowing.")):
+        plan.execute("INSERT INTO exposure VALUES (%s, %s, 2, %s, '0000319201-26-000027', 'test')", (KLAC, s, q))
+    plans.record_trade(plan, KLAC, "buy", 151, qty=4, on=date(2026, 12, 2))
+    snapshot(plan, FakeKisDaily({"KLAC": (4, 151, 150)}, {}), today)
+    (m,) = mine(plan, today)["moved"]
+    assert (m["ticker"], m["indicator"], m["quote"], m["said"]) == (
+        "KLAC", "브렌트유", "Higher energy costs could raise our expenses.", date(2026, 8, 6),
+    )  # fmt: skip
+    assert m["move"] >= 0.5 and m["url"].endswith("/000031920126000027/klac-20260630.htm")
+    assert mine(plan, today - timedelta(days=1))["day"] is None  # 그 전날에는 저장한 줄이 없다

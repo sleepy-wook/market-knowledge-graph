@@ -71,7 +71,10 @@ def main(argv: list[str] | None = None) -> None:
         "refresh", help="관심 종목 전부의 새 공시 · 임원 매매를 받는다(KIS 키가 있으면 보유 종목도 관심 종목에 넣는다)"
     )
     sub.add_parser("ask", help="AI가 오늘의 소재로 묻고 도구를 불러 답한 것을 공개 화면용으로 저장한다(하루 한 번)")
-    k = sub.add_parser("sync-kis", help="KIS 잔고 · 체결로 매매 계획의 샀다 · 팔았다를 적는다(KIS 키가 있을 때만)")
+    k = sub.add_parser(
+        "sync-kis",
+        help="KIS 잔고 · 체결로 매매 계획의 샀다 · 팔았다를 적고 내 종목 한 장(%)을 저장한다(KIS 키가 있을 때만)",
+    )
     k.add_argument("--dry-run", action="store_true", help="무엇을 적을지만 보여 주고 DB는 그대로 둔다")
     f = sub.add_parser("flow-sync", help="원인 사슬: 지표 값 · 물가 발표 · 연준 성명을 받고 성명에서 주장을 뽑는다")
     f.add_argument("--since", type=date.fromisoformat, help="이 날부터(기본 2022-01-01)")
@@ -92,17 +95,21 @@ def main(argv: list[str] | None = None) -> None:
 
     load_env()
     if args.cmd == "sync-kis":
-        from onto.kis import KisClient, sync
+        from onto.kis import KisClient, snapshot, sync
 
         if not os.environ.get("ONTO_DSN"):
             raise SystemExit("ONTO_DSN이 없다(.env)")
         with connect(os.environ["ONTO_DSN"]) as conn:
             apply_schema(conn)
-            done = sync(conn, KisClient.from_env(), date.today())
+            kis = KisClient.from_env()
+            done = sync(conn, kis, date.today())
+            mine = snapshot(conn, kis, date.today())
             if args.dry_run:
                 conn.rollback()
         head = f"{date.today()} sync-kis" + ("(dry-run, 적지 않음)" if args.dry_run else "")
         print(f"{head}: " + ("; ".join(done) if done else "바뀐 것 없음"))
+        weights = ", ".join(f"{h['ticker']} {h['weight']}%" for h in mine["holdings"])
+        print(f"내 종목 한 장: {weights or '보유 없음'}; 같이 움직이는 짝 {len(mine['pairs'])}")
         return
     if args.cmd == "flow-sync":
         from onto import flow

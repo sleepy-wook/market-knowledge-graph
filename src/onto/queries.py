@@ -134,19 +134,70 @@ def whats_new(conn, since: date) -> dict:
     keys = ("traded", "owner_name", "title", "code", "shares", "price", "plan_10b5_1")
     return {
         "filings": [
-            {"ticker": r["ticker"], "filed": r["filed"], "form": r["form"], "items": r["items"], "url": url[r["accession"]]}
+            {
+                "ticker": r["ticker"],
+                "filed": r["filed"],
+                "form": r["form"],
+                "items": r["items"],
+                "url": url[r["accession"]],
+            }
             for r in rows
             if r["form"] != "4"
         ],
         "trades": [
-            {"ticker": by[t["accession"]]["ticker"], "filed": by[t["accession"]]["filed"], **{k: t[k] for k in keys},
-             "url": url[t["accession"]]}
+            {
+                "ticker": by[t["accession"]]["ticker"],
+                "filed": by[t["accession"]]["filed"],
+                **{k: t[k] for k in keys},
+                "url": url[t["accession"]],
+            }
             for t in trades
         ],
     }
 
 
 CHECK_ROWS = 8  # 종목마다 공시 · 이야기 줄을 이만큼까지
+MOVED = 0.5  # 그래프의 움직임(평소 움직임 대비, 0~1)이 이 이상인 지표를 '움직인 지표'로 본다
+NOT_READ = "잔고를 아직 읽지 않았습니다."
+
+
+def mine(conn, today: date) -> dict:
+    """내 종목 한 장(공개 화면 /plans 맨 위): today까지의 마지막 portfolio_day + 움직인 지표 × 내 종목.
+    {"day"(저장한 날, 없으면 null), "reason"(없을 때 이유), "holdings": [{"ticker", "name", "weight", "day_pct",
+     "vs_avg_pct", "to_stop_pct"}], "top1", "top3", "n_eff", "pairs", "loose", "unpriced",
+     "moved": [{"ticker", "indicator", "unit", "change", "move", "quote", "said", "url"}]}
+    moved: 그래프 움직임이 MOVED 이상인 지표 중 내 종목의 최근 10-K가 영향받는다고 쓴 것(인용 · 링크 그대로). %와 출처만 나간다."""
+    from onto import graph
+
+    row = conn.execute(
+        "SELECT day, body FROM portfolio_day WHERE day <= %s ORDER BY day DESC LIMIT 1", (today,)
+    ).fetchone()
+    if row is None:
+        return {"day": None, "reason": NOT_READ, "holdings": [], "pairs": [], "moved": []}
+    body = row["body"]
+    names = {
+        r["ticker"].upper(): r
+        for r in conn.execute(
+            "SELECT cik, ticker, name FROM company WHERE upper(ticker) = ANY(%s)",
+            ([h["ticker"] for h in body["holdings"]],),
+        ).fetchall()
+    }
+    for h in body["holdings"]:
+        h["name"] = names[h["ticker"]]["name"] if h["ticker"] in names else None
+    who = {f"company:{c['cik']}": t for t, c in names.items()}
+    moved = []
+    if who:
+        g = graph.read(conn, today)
+        nodes = {n["id"]: n for n in g["nodes"]}
+        for x in g["links"]:
+            n = nodes.get(x["from"])
+            if x["kind"] == "exposure" and x["to"] in who and n and n["parts"]["move"] >= MOVED:
+                moved.append({
+                    "ticker": who[x["to"]], "indicator": n["label"], "unit": n["unit"], "change": n["change"],
+                    "move": n["parts"]["move"], "quote": x["quote"], "said": x["stated"], "url": x["url"],
+                })  # fmt: skip
+    moved.sort(key=lambda m: (-m["move"], m["ticker"], m["indicator"]))
+    return {"day": row["day"], "reason": None, **body, "moved": moved}
 
 
 def _pct(a, b) -> str | None:
