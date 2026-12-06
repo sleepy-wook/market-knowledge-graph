@@ -67,6 +67,13 @@ YOY = {k for k, v in SERIES.items() if v[5]}
 
 _RELEASE_DAY = re.compile(r"^(\d{4}-\d{2}-\d{2})\s*$", re.MULTILINE)
 _STATEMENT = re.compile(r"pressreleases/monetary(\d{8})a\.htm")
+_YEAR_HEAD = re.compile(r">(\d{4}) FOMC Meetings</a></h4>")
+_MEETING = re.compile(
+    r"fomc-meeting__month[^>]*>\s*<strong>([A-Za-z/]+)</strong>.*?fomc-meeting__date[^>]*>([^<]+)<", re.DOTALL
+)
+_MONTHS = {
+    m: i for i, m in enumerate(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], 1)
+}
 _MINUTES = re.compile(r'fomcminutes(\d{8})\.htm">HTML</a>\s*<br>\s*\(Released ([A-Z][a-z]+ \d{1,2}, \d{4})\)')
 _DECISION = re.compile(
     r"decided to (maintain|keep|raise|lower) the target range for the federal funds rate"
@@ -125,6 +132,24 @@ def parse_csv(body: bytes) -> list[tuple[date, Decimal]]:
 def parse_release_days(text: str) -> list[date]:
     """ALFRED 발표일 목록(한 줄에 날짜 하나) → 발표일들"""
     return sorted({date.fromisoformat(s) for s in _RELEASE_DAY.findall(text)})
+
+
+def parse_upcoming(page: str, today: date) -> list[date]:
+    """일정 페이지 → today 이후의 회의 결정일(회의 마지막 날). "Jan/Feb · 31-1"처럼 달을 넘으면 뒤쪽 달.
+    "22 (notation vote)" 같은 표결만 · 임시 회의처럼 날짜 칸에 글자가 있는 줄은 뺀다."""
+    heads = list(_YEAR_HEAD.finditer(page))
+    out = set()
+    for i, h in enumerate(heads):
+        body = page[h.end() : heads[i + 1].start() if i + 1 < len(heads) else len(page)]
+        for month, days in _MEETING.findall(body):
+            days = days.strip().rstrip("*")
+            name = month.split("/")[-1][:3].title()
+            if not re.fullmatch(r"\d{1,2}(-\d{1,2})?", days) or name not in _MONTHS:
+                continue
+            d = date(int(h.group(1)), _MONTHS[name], int(days.split("-")[-1]))
+            if d >= today:
+                out.add(d)
+    return sorted(out)
 
 
 def parse_minutes(page: str) -> dict[date, tuple[str, date]]:
@@ -307,7 +332,15 @@ def sync(conn, fetch, llm, today: date, since: date = START, reread: bool = Fals
     # 4. 연준 성명: 일정 페이지에 HTML 성명이 걸린 회의만
     have = {r["key"]: r for r in conn.execute("SELECT id, key, url, happened, read_at FROM event WHERE kind = 'fomc'")}
     pages: dict[str, str] = {}
-    for ymd in sorted(set(_STATEMENT.findall(fetch(FOMC_CALENDAR).decode("utf-8", "replace")))):
+    calendar = fetch(FOMC_CALENDAR).decode("utf-8", "replace")
+    for day in parse_upcoming(
+        calendar, today
+    ):  # 앞으로의 결정일(내 종목 한 장의 '다음 FOMC'). 지난 사실이 아니라 event에 넣지 않는다
+        conn.execute(
+            "INSERT INTO upcoming (kind, day, title, url) VALUES ('fomc', %s, 'FOMC 결정', %s) ON CONFLICT DO NOTHING",
+            (day, FOMC_CALENDAR),
+        )
+    for ymd in sorted(set(_STATEMENT.findall(calendar))):
         day = datetime.strptime(ymd, "%Y%m%d").date()
         key = f"fomc-{day}"
         if day < since or key in have:

@@ -93,6 +93,31 @@ def test_sync_twice_adds_nothing(db, chain, fake_fetch):
     assert again == {"observations": 0, "events": 0, "claims": 0, "rejected": 0, "rules": 0}
 
 
+def meeting(month, days):
+    """연준 일정 페이지의 회의 한 칸(실제 페이지 모양 그대로)."""
+    return (f'<div class="row fomc-meeting" "><div class="fomc-meeting__month col-xs-5"><strong>{month}</strong></div>\n'
+            f'  <div class="fomc-meeting__date col-xs-4">{days}</div></div>')  # fmt: skip
+
+
+CALENDAR = (
+    '<h4><a id="45694">2027 FOMC Meetings</a></h4>' + meeting("Jan/Feb", "31-1") + meeting("March", "16-17*")
+    + '<h4><a id="42828">2026 FOMC Meetings</a></h4>' + meeting("October", "27-28")
+    + meeting("November", "22 (notation vote)") + meeting("December", "8-9*")
+)  # fmt: skip
+
+
+def test_u1_upcoming_decision_days(db, chain, fake_fetch):
+    assert flow.parse_upcoming(CALENDAR, date(2026, 12, 3)) == [date(2026, 12, 9), date(2027, 2, 1), date(2027, 3, 17)]
+    fetch = lambda url: CALENDAR.encode() if url == flow.FOMC_CALENDAR else fake_fetch(url)
+    for _ in range(2):  # 두 번 돌려도 줄이 늘지 않는다
+        flow.sync(db, fetch, None, date(2026, 12, 3), since=SINCE)
+        rows = db.execute("SELECT kind, day, url FROM upcoming ORDER BY day").fetchall()
+        assert [(r["kind"], r["day"]) for r in rows] == [
+            ("fomc", date(2026, 12, 9)), ("fomc", date(2027, 2, 1)), ("fomc", date(2027, 3, 17)),
+        ]  # fmt: skip
+    assert rows[0]["url"] == flow.FOMC_CALENDAR
+
+
 def test_manual_entries_are_checked(db, chain):
     with pytest.raises(ValueError):
         flow.add_claim(db, "brent", "rate_hike_cycle", NPR, "NPR", TODAY)  # 없는 점으로는 못 잇는다

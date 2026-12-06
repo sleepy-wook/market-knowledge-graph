@@ -2,12 +2,13 @@
 
 점    지표 · 연준(회의마다가 아니라 하나) · 뉴스 사건(선이 있으면 1년, 없으면 30일) · 회사 · 큰 고객 · 회사 공시 속보(8-K, 90일)
       · 이야기(일반 뉴스 제목에서 튄 낱말 묶음. 기사가 평소로 돌아온 채 30일이 지나면 빠진다. 아직 선이 없다)
-선    연준법 선은 늘, 연준 선은 그날 기준 가장 최근에 읽은 성명이 말할 때만, 10-K 선(고객 · 영향받는 지표)은 그날 기준 최근 10-K 것만,
+선    연준법 선은 늘, 연준 선은 그날 기준 가장 최근에 읽은 성명이 말할 때만, 10-K 선(고객 · 영향받는 지표)은 그날 기준 최근 10-K 것만(지표 선은 인용에 그 지표 낱말이 있을 때만),
       기사 · 사건 목록의 선은 남되 1년에 걸쳐 흐려진다
 점수  (연결 + 움직임 + 최근성) ÷ 3. 셋 다 0~1이고 세면 나오는 숫자다(AI가 매기지 않는다)
       이야기의 움직임은 크기(그날 건수 ÷ 생기기 전의 평소)를 BIG_STORY로 나눈 것
 """
 
+import re
 from datetime import date, timedelta
 
 from onto import flow, story
@@ -26,6 +27,21 @@ FILING_DAYS = 90  # 회사 공시 속보(8-K)가 남는 기간
 FILING_ITEMS = {"2.02": "실적 발표", "2.01": "인수 · 매각", "1.01": "중요 계약", "5.02": "임원 교체"}
 FILING_SKIP = {"5.07", "9.01"}
 _EVER = date(1900, 1, 1)
+# 10-K 선(지표 → 회사)은 인용에 그 지표를 가리키는 낱말이 있을 때만 긋는다(AI가 고른 인용을 코드가 한 번 더 거른다).
+# 목록에 없는 지표는 거르지 않는다
+EXPOSURE_WORDS = {
+    sid: re.compile(p, re.IGNORECASE)
+    for sid, p in {
+        "dollar": r"dollar|currenc|exchange rate",
+        "cpi": r"inflation|consumer price|\bcpi\b",
+        "cpi_energy": r"energy|fuel|\boil\b|natural gas|electricit",
+        "brent": r"\boil\b|crude|fuel|energy|petroleum",
+        "policy": r"interest rate|federal reserve|monetary polic|federal funds",
+        "y2": r"interest rate|treasury|yield",
+        "y10": r"interest rate|treasury|yield",
+        "unrate": r"unemploy|labor market|employment",
+    }.items()
+}
 # 이야기의 낱말이 이 낱말과 같으면 그 점으로 선을 긋는다(AI 없이). jobs · rates · energy처럼 혼자서는 흔한 낱말은 넣지 않는다
 STORY_WORDS = {
     "series:cpi": {"cpi", "us cpi", "core cpi", "inflation", "consumer prices"},
@@ -95,6 +111,7 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
         nodes["series:" + s["id"]] = {
             "type": "indicator", "label": s["name"], "value": now, "unit": s["unit"],
             "change": None if before is None else round(now - before, 2),
+            "usual": round(_scale(pts, asof), 4),  # 평소 SPAN일 움직임(0이면 아직 잴 수 없음)
             "spark": [[k, v] for k, v in year[:: max(1, len(year) // 60)]],
             "source": s["source"], "url": s["url"],
         }  # fmt: skip
@@ -206,6 +223,9 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
         ).fetchall()
         if table == "exposure":
             for r in rows:
+                word = EXPOSURE_WORDS.get(r["series_id"])
+                if word and not word.search(r["quote"]):
+                    continue  # 인용에 그 지표 낱말이 없으면 숨긴다(DB 줄은 그대로)
                 link(end("series:" + r["series_id"]), end(f"company:{r['cik']}"), "exposure", r["strength"],
                      r["strength"], r["filed"], r["quote"], True, "10-K",
                      archive_url(r["cik"], r["accession"], r["document"]))  # fmt: skip

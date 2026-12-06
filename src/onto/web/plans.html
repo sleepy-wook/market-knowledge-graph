@@ -55,7 +55,7 @@ ol.log .note { display: block; color: var(--dim); font-size: 13px; overflow-wrap
 .stack i.cash { background: var(--dim); opacity: .45; }
 table.hold tr.cash td { color: var(--dim); }
 table.hold { width: 100%; border-collapse: collapse; margin: 10px 0 0; font-size: 14px; font-variant-numeric: tabular-nums; }
-table.hold th { text-align: right; font-weight: 400; font-size: 13px; color: var(--dim); padding: 6px 0 6px 10px; border-bottom: 1px solid var(--line); }
+table.hold th { white-space: nowrap; text-align: right; font-weight: 400; font-size: 13px; color: var(--dim); padding: 6px 0 6px 10px; border-bottom: 1px solid var(--line); }
 table.hold th:first-child, table.hold td:first-child { text-align: left; padding-left: 0; }
 table.hold td { text-align: right; padding: 7px 0 7px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 table.hold td b { font-weight: 600; margin-right: 6px; }
@@ -69,6 +69,9 @@ table.hold .none { color: var(--dim); }
 .moved li { padding: 10px 0 0; }
 .moved q { display: block; margin: 4px 0 0; padding: 6px 10px; border-left: 2px solid var(--gold); background: var(--sky); font-size: 14px; quotes: none; overflow-wrap: anywhere; }
 .moved a { font-size: 13px; }
+.filings { margin: 12px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.filings li { display: grid; grid-template-columns: 44px 56px 1fr; gap: 8px; padding: 8px 0 0; font-size: 14px; }
+.filings time { color: var(--dim); font-variant-numeric: tabular-nums; }
 .moved .who { margin: 2px 0 0; font-size: 14px; color: var(--dim); }
 .moved .cite { margin: 6px 0 0; }
 .moved summary { margin: 6px 0 0; font-size: 13px; color: var(--gold); cursor: pointer; }
@@ -88,7 +91,7 @@ table.hold .none { color: var(--dim); }
   <div id="app"><p class="empty">불러오는 중</p></div>
   <footer class="note">
     <p>수량과 금액은 공개하지 않습니다. 나눠 산 것은 비중(%)으로만 보입니다. 개인 기록이며 투자 권유가 아닙니다.</p>
-    <p>맨 위 비중은 증권사 잔고(미국 주식과 달러 현금)로 하루 한 번 계산합니다. 같이 움직이는 정도는 최근 100거래일 일별 수익률의 상관입니다.</p>
+    <p>맨 위 비중은 증권사 잔고(미국 주식과 달러 현금)로 하루 한 번 계산합니다. 같이 움직이는 정도는 최근 100거래일 일별 수익률의 상관입니다. 등락은 마지막 장 마감일의 전 거래일 대비입니다.</p>
     <p>현재가와 차트는 TradingView 위젯입니다(미국 주식 약 15분 지연).</p>
   </footer>
 </main>
@@ -193,7 +196,7 @@ function card(p) {
 
 // 내 종목 한 장: 서버가 계산한 %와 출처만 보여 준다(사라 · 팔아라는 없다)
 const signed = (v) => (v == null ? null : (+v > 0 ? "+" : "") + v + "%");
-const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+const pp = (v) => (v > 0 ? "+" : "") + v.toFixed(1) + "%p";
 
 function mineBox(m) {
   const box = document.getElementById("mine");
@@ -201,7 +204,9 @@ function mineBox(m) {
   const h = el("h2", "", "지금 들고 있는 것");
   box.replaceChildren(h);
   if (!m.day) { box.append(el("p", "empty", m.reason)); return; }
-  h.append(el("small", m.day === today() ? "" : "old", md(m.day) + " 기준" + (m.day === today() ? "" : " (오늘 것이 아님)")));
+  // 크론은 화~토 아침에 돈다: 일 · 월요일에 토요일 줄이 보이는 것은 정상, 3일 넘게 지났을 때만 오래됨
+  const when = m.last_close ? `${md(m.last_close)} 장 마감 기준` : `${md(m.day)} 기준`;
+  h.append(el("small", m.stale ? "old" : "", when + (m.stale ? ` (${md(m.day)}에 읽은 뒤 갱신이 없음)` : "")));
   if (!m.holdings.length) { box.append(el("p", "empty", "들고 있는 미국 종목이 없습니다.")); return; }
 
   const stack = el("div", "stack");
@@ -212,7 +217,7 @@ function mineBox(m) {
 
   const t = el("table", "hold");
   const head = el("tr");
-  ["종목", "비중", "오늘", "평단 대비", "손절가까지"].forEach((x, i) => head.append(el("th", i === 3 ? "hide-sm" : "", x)));
+  ["종목", "비중", "등락", "평단 대비", "손절가까지"].forEach((x, i) => head.append(el("th", i === 3 ? "hide-sm" : "", x)));
   t.append(head);
   for (const r of m.holdings) {
     const tr = el("tr");
@@ -248,7 +253,35 @@ function mineBox(m) {
   }
   if (m.unpriced.length) facts.append(el("li", "dim", `가격을 못 읽어 비중에서 뺀 종목: ${m.unpriced.join(", ")}`));
   if (m.cash_pct == null) facts.append(el("li", "dim", "달러 현금을 읽지 못해 주식끼리 나눈 비중입니다."));
+  if (m.week) {
+    const w = m.week, bits = [];
+    if (w.cash_pp != null && Math.abs(w.cash_pp) >= 0.5) bits.push(`달러 현금 ${pp(w.cash_pp)}`);
+    w.changes.forEach((c) => bits.push(`${c.ticker} ${pp(c.pp)}`));
+    if (w.new.length) bits.push(`새로 생김 ${w.new.join(", ")}`);
+    if (w.gone.length) bits.push(`빠짐 ${w.gone.join(", ")}`);
+    facts.append(el("li", "", bits.length ? `${md(w.day)}보다: ${bits.join(", ")}` : `${md(w.day)}과 비중이 거의 같습니다(0.5%p 넘게 바뀐 것 없음).`));
+  }
+  if (m.next_fomc) {
+    const li = el("li", "", `다음 FOMC 결정 ${md(m.next_fomc.day)} (${m.next_fomc.in_days ? m.next_fomc.in_days + "일 뒤" : "오늘"}) `);
+    const a = el("a", "", "연준 일정");
+    a.href = m.next_fomc.url; a.rel = "noopener"; a.target = "_blank";
+    li.append(a);
+    facts.append(li);
+  }
   box.append(facts);
+
+  if (m.filings && m.filings.length) {
+    box.append(el("h2", "sub", "최근 30일 내 종목 공시(8-K)"));
+    const ul = el("ul", "filings");
+    for (const f of m.filings) {
+      const li = el("li");
+      const a = el("a", "", f.what);
+      a.href = f.url; a.rel = "noopener"; a.target = "_blank";
+      li.append(el("time", "", md(f.filed)), el("b", "", f.ticker), a);
+      ul.append(li);
+    }
+    box.append(ul);
+  }
 
   if (m.moved.length) {
     box.append(el("h2", "sub", "최근 크게 움직인 지표 중 내 종목이 10-K에 적은 것"));
@@ -260,7 +293,8 @@ function mineBox(m) {
       const li = el("li");
       const { unit: u, change } = xs[0];
       const unit = u.includes("%") ? "%p" : u === "달러" ? "달러" : "";
-      li.append(el("b", "", change == null ? name : `${name} 91일 동안 ${change > 0 ? "+" : ""}${change}${unit}`));
+      const times = xs[0].times ? `, 평소의 ${xs[0].times}배` : "";
+      li.append(el("b", "", change == null ? name : `${name} 91일 동안 ${change > 0 ? "+" : ""}${change}${unit}${times}`));
       const all = xs.length === m.holdings.length && m.holdings.length > 1;
       li.append(el("p", "who", `${xs.map((x) => x.ticker).join(", ")}${all ? ` (내 종목 ${xs.length}개 모두)` : ""}`));
       const quotes = xs.map((x) => {

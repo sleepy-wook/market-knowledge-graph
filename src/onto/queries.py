@@ -159,13 +159,40 @@ def whats_new(conn, since: date) -> dict:
 CHECK_ROWS = 8  # 종목마다 공시 · 이야기 줄을 이만큼까지
 MOVED = 0.5  # 그래프의 움직임(평소 움직임 대비, 0~1)이 이 이상인 지표를 '움직인 지표'로 본다
 NOT_READ = "잔고를 아직 읽지 않았습니다."
+STALE_DAYS = 3  # 저장한 줄이 이보다 오래되면 '오래됨'(크론이 화~토에 돌아 일 · 월요일은 토요일 줄이 정상)
+FILING_WINDOW = 30  # 보유 회사 8-K를 이만큼(날) 거슬러 보인다
+WEEK, WEEK_LIMIT, WEEK_MIN = 7, 14, 0.5  # 지난주 대비: 7일 이상 전 가장 가까운 줄(14일 안), 0.5%p 이상 바뀐 것만
+
+
+def _week(conn, day: date, body: dict) -> dict | None:
+    """day 기준 지난주 줄과의 비중 변화. 비교할 줄이 없으면 None."""
+    prev = conn.execute(
+        "SELECT day, body FROM portfolio_day WHERE day <= %s AND day >= %s ORDER BY day DESC LIMIT 1",
+        (day - timedelta(days=WEEK), day - timedelta(days=WEEK_LIMIT)),
+    ).fetchone()
+    if prev is None:
+        return None
+    was = {h["ticker"]: h["weight"] for h in prev["body"]["holdings"]}
+    now = {h["ticker"]: h["weight"] for h in body["holdings"]}
+    changes = [{"ticker": t, "pp": round(now[t] - was[t], 1)} for t in now if t in was]
+    cash, cash_was = body.get("cash_pct"), prev["body"].get("cash_pct")
+    return {
+        "day": prev["day"],
+        "changes": sorted((c for c in changes if abs(c["pp"]) >= WEEK_MIN), key=lambda c: (-abs(c["pp"]), c["ticker"])),
+        "cash_pp": round(cash - cash_was, 1) if cash is not None and cash_was is not None else None,
+        "new": sorted(set(now) - set(was)), "gone": sorted(set(was) - set(now)),
+    }  # fmt: skip
 
 
 def mine(conn, today: date) -> dict:
     """내 종목 한 장(공개 화면 /plans 맨 위): today까지의 마지막 portfolio_day + 움직인 지표 × 내 종목.
-    {"day"(저장한 날, 없으면 null), "reason"(없을 때 이유), "holdings": [{"ticker", "name", "weight", "day_pct",
-     "vs_avg_pct", "to_stop_pct"}], "cash_pct"(달러 현금), "top1", "top3", "n_eff", "pairs", "loose", "unpriced",
-     "moved": [{"ticker", "indicator", "unit", "change", "move", "quote", "said", "url"}]}
+    {"day"(저장한 날, 없으면 null), "reason"(없을 때 이유), "stale"(STALE_DAYS보다 오래됨), "last_close",
+     "holdings": [{"ticker", "name", "weight", "day_pct", "vs_avg_pct", "to_stop_pct"}], "cash_pct"(달러 현금),
+     "top1", "top3", "n_eff", "pairs", "loose", "unpriced",
+     "moved": [{"ticker", "indicator", "unit", "change", "times"(평소의 몇 배), "move", "quote", "said", "url"}],
+     "filings": [{"ticker", "filed", "what", "url"}](보유 회사의 최근 FILING_WINDOW일 8-K),
+     "week": {"day", "changes": [{"ticker", "pp"}], "cash_pp", "new", "gone"} | null,
+     "next_fomc": {"day", "in_days", "url"} | null}
     moved: 그래프 움직임이 MOVED 이상인 지표 중 내 종목의 최근 10-K가 영향받는다고 쓴 것(인용 · 링크 그대로). %와 출처만 나간다."""
     from onto import graph
 
@@ -175,6 +202,13 @@ def mine(conn, today: date) -> dict:
     if row is None:
         return {"day": None, "reason": NOT_READ, "holdings": [], "pairs": [], "moved": []}
     body = row["body"]
+    fomc = conn.execute(
+        "SELECT day, url FROM upcoming WHERE kind = 'fomc' AND day >= %s ORDER BY day LIMIT 1", (today,)
+    ).fetchone()
+    more = {
+        "stale": (today - row["day"]).days > STALE_DAYS, "week": _week(conn, row["day"], body), "filings": [],
+        "next_fomc": {"day": fomc["day"], "in_days": (fomc["day"] - today).days, "url": fomc["url"]} if fomc else None,
+    }  # fmt: skip
     names = {
         r["ticker"].upper(): r
         for r in conn.execute(
@@ -192,12 +226,25 @@ def mine(conn, today: date) -> dict:
         for x in g["links"]:
             n = nodes.get(x["from"])
             if x["kind"] == "exposure" and x["to"] in who and n and n["parts"]["move"] >= MOVED:
+                times = round(abs(n["change"]) / n["usual"], 1) if n["usual"] and n["change"] is not None else None
                 moved.append({
                     "ticker": who[x["to"]], "indicator": n["label"], "unit": n["unit"], "change": n["change"],
-                    "move": n["parts"]["move"], "quote": x["quote"], "said": x["stated"], "url": x["url"],
+                    "times": times, "move": n["parts"]["move"], "quote": x["quote"], "said": x["stated"], "url": x["url"],
                 })  # fmt: skip
+        for f in conn.execute(
+            "SELECT f.accession, f.filed, f.items, f.document, fc.cik FROM filing f JOIN filing_company fc USING (accession) "
+            "WHERE f.form = '8-K' AND fc.cik = ANY(%s) AND f.filed <= %s AND f.filed > %s ORDER BY f.filed DESC, f.accession",
+            ([c["cik"] for c in names.values()], today, today - timedelta(days=FILING_WINDOW)),
+        ).fetchall():
+            if not set(f["items"]) - graph.FILING_SKIP:
+                continue
+            what = [v for k, v in graph.FILING_ITEMS.items() if k in f["items"]] or ["기타 중요 사건"]
+            more["filings"].append({
+                "ticker": who[f"company:{f['cik']}"], "filed": f["filed"], "what": ", ".join(what),
+                "url": archive_url(f["cik"], f["accession"], f["document"]),
+            })  # fmt: skip
     moved.sort(key=lambda m: (-m["move"], m["ticker"], m["indicator"]))
-    return {"day": row["day"], "reason": None, **body, "moved": moved}
+    return {"day": row["day"], "reason": None, **body, **more, "moved": moved}
 
 
 def _pct(a, b) -> str | None:

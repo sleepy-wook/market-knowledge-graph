@@ -302,7 +302,8 @@ def portfolio(held: dict, closes: dict, stops: dict, cash: Decimal | None = None
     값: {"holdings": [{"ticker", "weight", "day_pct", "vs_avg_pct", "to_stop_pct"}](비중 큰 순, 주식 + 현금 = 100),
          "cash_pct"(달러 현금 비중, 모르면 null), "top1", "top3"(보이는 비중 %),
          "n_eff"(실질 종목 수 = 1 ÷ Σ(주식끼리 비중)². 현금은 세지 않는다), "pairs": [{"a", "b", "corr", "days"}](상관 ≥ TOGETHER),
-         "loose"(그보다 약한 짝 수), "unpriced"(현재가도 종가도 없어 비중에서 뺀 티커)}. 수량 · 금액 · 가격은 나가지 않는다."""
+         "loose"(그보다 약한 짝 수), "unpriced"(현재가도 종가도 없어 비중에서 뺀 티커),
+         "last_close"(마지막 종가 날, day_pct는 그날의 전 거래일 대비)}. 수량 · 금액 · 가격은 나가지 않는다."""
     from onto.queries import _pct
 
     price, unpriced = {}, []
@@ -338,7 +339,9 @@ def portfolio(held: dict, closes: dict, stops: dict, cash: Decimal | None = None
                 loose += 1
     ws = sorted((float(s) for s in share.values()), reverse=True)
     among = [float(v / stocks) for v in value.values()] if stocks else []  # 주식끼리 비중
+    last = max((c[-1][0] for c in closes.values() if c), default=None)  # 등락 · 상관을 잰 마지막 종가 날
     return {
+        "last_close": last.isoformat() if last else None,
         "holdings": rows, "cash_pct": round(float(cash / total * 100), 2) if cash is not None and total else None,
         "top1": round(ws[0] * 100, 2) if ws else None, "top3": round(sum(ws[:3]) * 100, 2) if ws else None,
         "n_eff": round(1 / sum(w * w for w in among), 1) if among else None,

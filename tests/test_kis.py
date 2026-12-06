@@ -355,26 +355,90 @@ def test_client_reads_usd_cash(tmp_path):
 
 
 def test_m5_moved_indicator_with_my_companys_10k_quote(plan):
+    from onto import graph
     from onto.kis import snapshot
     from onto.queries import mine
 
     today = date(2026, 12, 3)
     plan.execute("INSERT INTO series VALUES ('brent', '브렌트유', '$', 'EIA', 'https://eia.gov'), "
-                 "('y2', '2년물 금리', '%', 'FRED', 'https://fred.stlouisfed.org')")  # fmt: skip
+                 "('y2', '2년물 금리', '%', 'FRED', 'https://fred.stlouisfed.org'), "
+                 "('dollar', '달러 지수', '지수', 'FRB', 'https://fred.stlouisfed.org')")  # fmt: skip
     for i in range(500):
         d = today - timedelta(days=499 - i)
-        jump = 20 if i >= 470 else 0  # 브렌트만 마지막 30일에 크게 뛴다
-        plan.execute("INSERT INTO observation VALUES ('brent', %s, %s, %s), ('y2', %s, %s, %s)",
-                     (d, 80 + 0.001 * i + jump, d, d, 4 + 0.001 * i, d))  # fmt: skip
+        jump = 20 if i >= 470 else 0  # 브렌트 · 달러는 마지막 30일에 크게 뛴다
+        plan.execute("INSERT INTO observation VALUES ('brent', %s, %s, %s), ('y2', %s, %s, %s), ('dollar', %s, %s, %s)",
+                     (d, 80 + 0.001 * i + jump, d, d, 4 + 0.001 * i, d, d, 100 + 0.001 * i + jump, d))  # fmt: skip
     plan.execute("INSERT INTO filing VALUES ('0000319201-26-000027', '10-K', '2026-08-06', '{}', 'klac-20260630.htm')")
     plan.execute("INSERT INTO filing_company VALUES ('0000319201-26-000027', %s)", (KLAC,))
-    for s, q in (("brent", "Higher energy costs could raise our expenses."), ("y2", "Rates affect our borrowing.")):
+    for s, q in (
+        ("brent", "Higher energy costs could raise our expenses."),
+        ("y2", "Interest rates affect us."),
+        ("dollar", "Translation adjustments are included in AOCI."),
+    ):  # fmt: skip  달러 인용엔 달러 낱말이 없다
         plan.execute("INSERT INTO exposure VALUES (%s, %s, 2, %s, '0000319201-26-000027', 'test')", (KLAC, s, q))
     plans.record_trade(plan, KLAC, "buy", 151, qty=4, on=date(2026, 12, 2))
     snapshot(plan, FakeKisDaily({"KLAC": (4, 151, 150)}, {}), today)
-    (m,) = mine(plan, today)["moved"]
+    got = mine(plan, today)
+    (m,) = got["moved"]  # 달러는 크게 움직였지만 인용에 지표 낱말이 없어 빠진다
     assert (m["ticker"], m["indicator"], m["quote"], m["said"]) == (
         "KLAC", "브렌트유", "Higher energy costs could raise our expenses.", date(2026, 8, 6),
     )  # fmt: skip
     assert m["move"] >= 0.5 and m["url"].endswith("/000031920126000027/klac-20260630.htm")
+    brent = next(n for n in graph.read(plan, today)["nodes"] if n["id"] == "series:brent")
+    assert m["times"] == round(abs(brent["change"]) / brent["usual"], 1) and m["times"] > 3  # 평소의 몇 배
+    assert not [x for x in graph.read(plan, today)["links"] if x["from"] == "series:dollar"]  # 지도에서도 빠진다
+    assert (
+        plan.execute("SELECT count(*) AS n FROM exposure WHERE series_id = 'dollar'").fetchone()["n"] == 1
+    )  # DB엔 남음
     assert mine(plan, today - timedelta(days=1))["day"] is None  # 그 전날에는 저장한 줄이 없다
+    assert (
+        got["stale"],
+        mine(plan, today + timedelta(days=3))["stale"],
+        mine(plan, today + timedelta(days=4))["stale"],
+    ) == (
+        False,
+        False,
+        True,
+    )  # fmt: skip  3일 넘게 지나야 오래됨(일 · 월요일의 토요일 줄은 정상)
+
+
+def test_m7_recent_filings_last_week_and_next_fomc(plan):
+    from onto.kis import snapshot
+    from onto.queries import mine
+
+    day = date(2026, 12, 10)
+    for acc, filed, items in (
+        ("a-1", "2026-12-08", "{2.02,9.01}"),
+        ("a-2", "2026-12-07", "{5.02,7.01,9.01}"),
+        ("a-3", "2026-12-05", "{5.07}"),
+        ("a-4", "2026-12-04", "{9.01}"),
+        ("a-5", "2026-11-01", "{2.02}"),
+    ):  # fmt: skip  5.07 · 9.01만, 30일 밖은 빠진다
+        plan.execute("INSERT INTO filing VALUES (%s, '8-K', %s, %s, 'x.htm')", (acc, filed, items))
+        plan.execute("INSERT INTO filing_company VALUES (%s, %s)", (acc, KLAC))
+    plan.execute(
+        "INSERT INTO upcoming VALUES ('fomc', '2026-12-09', 'FOMC 결정', 'u'), ('fomc', '2026-12-16', 'FOMC 결정', 'u')"
+    )
+    kis = FakeKisDaily({"KLAC": (4, 151, 150), "AAA": (6, 50, 50)}, {"KLAC": series(wiggle)}, cash=D(300))
+    snapshot(plan, kis, day - timedelta(days=8))  # KLAC 50, AAA 25, 현금 25
+    kis.held = {"KLAC": kis.held["KLAC"], "BBB": {"qty": D(2), "avg": D(30), "now": D(30), "ex": "NASD"}}
+    kis._cash = D(540)
+    snapshot(plan, kis, day)  # KLAC 50, BBB 5, 현금 45
+    got = mine(plan, day)
+    assert [(f["ticker"], f["filed"], f["what"]) for f in got["filings"]] == [
+        ("KLAC", date(2026, 12, 8), "실적 발표"), ("KLAC", date(2026, 12, 7), "임원 교체"),
+    ]  # fmt: skip
+    assert got["filings"][0]["url"].startswith("https://www.sec.gov/Archives/") and got["filings"][0]["url"].endswith(
+        "x.htm"
+    )
+    assert got["last_close"] == str(series(wiggle)[-1][0])
+    assert got["week"] == {
+        "day": day - timedelta(days=8),
+        "changes": [],
+        "cash_pp": 20.0,
+        "new": ["BBB"],
+        "gone": ["AAA"],
+    }
+    assert got["next_fomc"] == {"day": date(2026, 12, 16), "in_days": 6, "url": "u"}
+    plan.execute("DELETE FROM portfolio_day WHERE day < %s", (day,))
+    assert mine(plan, day)["week"] is None  # 14일 안에 비교할 줄이 없으면 숨긴다
