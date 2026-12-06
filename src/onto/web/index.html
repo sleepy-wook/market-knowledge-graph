@@ -479,7 +479,7 @@ function render() {
   thread.replaceChildren(...msgs);
   chips.replaceChildren(...keys, p);
   chips.classList.toggle("busy", playing && !end && !state.every);  // 폰에서는 읽는 동안 다른 질문 단추를 접는다
-  thread.scrollTop = answer ? answer.offsetTop - thread.offsetTop - 8 : thread.scrollHeight;
+  thread.scrollTop = answer ? answer.offsetTop - thread.offsetTop - 8 : playing || state.every ? thread.scrollHeight : 0;  // 고르기 전에는 안내 첫 줄부터
   if (scene) scene.focus();
 }
 const STEP_MS = 3200;
