@@ -258,7 +258,8 @@ def build_server(dsn: str, fetch=None, web: bool = True, holdings=None, **kwargs
 def _web_handlers(dsn: str) -> list:
     """공개 화면(로그인 없음): 읽기만. / 지도(질문 포함) · /plans 매매 기록 · /market 시장, 자료는 /api/graph · /api/ask · /api/plans.
     /api/graph는 그날의 점 · 출처 달린 선 · 점수(?asof=YYYY-MM-DD, 기본 오늘),
-    /api/plans의 수량은 비중(%)으로만 나간다(list_plans의 private=False). "mine"은 내 종목 한 장(queries.mine, %와 출처만)."""
+    /api/plans의 수량은 비중(%)으로만 나간다(list_plans의 private=False). "mine"은 내 종목 한 장(queries.mine, %와 출처만).
+    "health"는 오늘 점검(health.today: 문제 줄만, 작업의 오류 원문은 나가지 않는다)."""
     from starlette.concurrency import run_in_threadpool
     from starlette.responses import JSONResponse, Response
 
@@ -285,7 +286,14 @@ def _web_handlers(dsn: str) -> list:
         return serve
 
     def plans_page(conn, request):
-        return {"plans": plans.list_plans(conn, "all"), "mine": queries.mine(conn, date.today())}
+        from onto import health
+
+        today = date.today()
+        return {
+            "plans": plans.list_plans(conn, "all"),
+            "mine": queries.mine(conn, today),
+            "health": health.today(conn, today),  # 오늘 점검의 문제 줄(코드가 만든 말만)
+        }
 
     return [
         *((path, page(name)) for path, name in PAGES.items()),

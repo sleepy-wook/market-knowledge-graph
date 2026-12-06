@@ -258,3 +258,13 @@ CREATE TABLE IF NOT EXISTS upcoming (
 	url		text NOT NULL,
 	PRIMARY KEY (kind, day)
 );
+-- 크론 결과(health.recorded): 작업 · 날짜마다 마지막 한 줄. note: 성공이면 요약, 실패면 오류 원문(공개하지 않는다).
+-- job 'check'(onto check)의 note는 코드가 만든 문제 줄들(줄바꿈으로)이라 /plans 맨 아래에 그대로 나간다
+CREATE TABLE IF NOT EXISTS job_run (
+	job		text NOT NULL,
+	day		date NOT NULL,
+	ok		boolean NOT NULL,
+	note	text,
+	at		timestamptz NOT NULL DEFAULT now(),
+	PRIMARY KEY (job, day)
+);

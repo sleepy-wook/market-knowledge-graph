@@ -1,4 +1,4 @@
-"""명령줄: onto add KLAC [--since 2026-09-01] · onto watch add|remove|list(관심 종목) · onto refresh(관심 종목 전부 받기) · onto flow-sync(지표 · 연준 성명 · 주장) · onto minutes-sync(연준 의사록의 주장) ·onto news-sync(바깥 사건) · onto story-sync(이야기 노드) · onto ask(AI가 매일 묻고 답한 것) · onto sync-kis(선택 부품: KIS 자동 기록)."""
+"""명령줄: onto add KLAC [--since 2026-09-01] · onto watch add|remove|list(관심 종목) · onto refresh(관심 종목 전부 받기) · onto flow-sync(지표 · 연준 성명 · 주장) · onto minutes-sync(연준 의사록의 주장) ·onto news-sync(바깥 사건) · onto story-sync(이야기 노드) · onto ask(AI가 매일 묻고 답한 것) · onto sync-kis(선택 부품: KIS 자동 기록) · onto check(매일 점검)."""
 
 import argparse
 import os
@@ -54,6 +54,23 @@ def claude_chat(model: str = JUDGE_MODEL):
 
 
 def main(argv: list[str] | None = None) -> None:
+    """크론 작업(health.JOBS)과 onto check는 끝난 결과를 job_run에 남긴다(실패해도 남기고 오류는 그대로 올라간다)."""
+    import sys
+
+    from onto import health
+
+    words = [a for a in (sys.argv[1:] if argv is None else argv) if not a.startswith("-")]
+    job = words[0] if words else None
+    if job not in health.JOBS and job != health.CHECK:
+        _main(argv)
+        return
+    load_env()
+    with health.recorded(os.environ.get("ONTO_DSN"), job, date.today()) as out:
+        out["note"] = _main(argv)
+
+
+def _main(argv: list[str] | None = None) -> str | None:
+    """돌려주는 값: job_run에 남길 요약(onto check의 문제 줄들). 나머지 명령은 None."""
     from onto.db import apply_schema, connect
     from onto.ingest import add_company
     from onto.sec import SecClient
@@ -73,7 +90,7 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("ask", help="AI가 오늘의 소재로 묻고 도구를 불러 답한 것을 공개 화면용으로 저장한다(하루 한 번)")
     k = sub.add_parser(
         "sync-kis",
-        help="KIS 잔고 · 체결로 매매 계획의 샀다 · 팔았다를 적고 내 종목 한 장(%)을 저장한다(KIS 키가 있을 때만)",
+        help="KIS 잔고 · 체결로 매매 계획의 샀다 · 팔았다를 적고 내 종목 한 장(%%)을 저장한다(KIS 키가 있을 때만)",
     )
     k.add_argument("--dry-run", action="store_true", help="무엇을 적을지만 보여 주고 DB는 그대로 둔다")
     f = sub.add_parser("flow-sync", help="원인 사슬: 지표 값 · 물가 발표 · 연준 성명을 받고 성명에서 주장을 뽑는다")
@@ -91,6 +108,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     t.add_argument("--since", type=date.fromisoformat, help="이 날부터(기본 2026-09-01)")
     t.add_argument("--workers", type=int, default=6, help="나란히 받는 수(기본 6. 하루치가 분 단위 파일 1,440개다)")
+    sub.add_parser("check", help="매일 점검: 안 돈 · 실패한 크론, 빠진 물가 발표, 결정 아닌 FOMC, 오래된 지표(AI 없음)")
     args = ap.parse_args(argv)
 
     load_env()
@@ -194,6 +212,16 @@ def main(argv: list[str] | None = None) -> None:
             stats = ask.sync(conn, claude_chat(), date.today())
         print(f"{date.today()} ask: {stats}")
         return
+    if args.cmd == "check":
+        from onto import health
+
+        if not os.environ.get("ONTO_DSN"):
+            raise SystemExit("ONTO_DSN이 없다(.env)")
+        with connect(os.environ["ONTO_DSN"]) as conn:
+            apply_schema(conn)
+            problems = health.check(conn, date.today())
+        print(f"{date.today()} check: " + ("; ".join(problems) if problems else "문제 없음"))
+        return "\n".join(problems) or None
     if args.cmd == "watch":
         from onto import ingest, queries
 

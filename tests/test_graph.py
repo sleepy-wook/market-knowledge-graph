@@ -95,6 +95,21 @@ def test_a4_company_links_need_a_known_target_and_a_real_quote(db, world):
     assert customer["fiscal_year"] == 2026 and nodes[TSM]["type"] == "customer"
 
 
+def test_a6_unnamed_customers_come_from_the_latest_fiscal_year_only(db, world):
+    # 10-K 하나에 3년치 비중이 있다(ANET: 2023 21% · 2024 15% · 2025 26% ...). 이름이 없으면 해마다 다른 점이 되지 않게
+    acc = db.execute("SELECT accession FROM relation WHERE cik = 319201 LIMIT 1").fetchone()["accession"]
+    for year, share in ((2025, "14%"), (2026, "12%")):
+        db.execute(
+            "INSERT INTO relation (cik, relation, fiscal_year, share, quote, accession, visibility, extracted_by) "
+            "VALUES (319201, 'has_customer', %s, %s, 'q', %s, 'public', 'test')",
+            (year, share, acc),
+        )
+    nodes, links = at(db, "2026-12-03")
+    # 녹화한 2026 10-K에도 이름 없는 고객이 하나 있다(approximately 19%)
+    assert sorted(k for k in nodes if k.startswith("anon:")) == ["anon:319201:12%", "anon:319201:approximately 19%"]
+    assert (TSM, KLAC, "customer") in links  # 이름 있는 고객은 그대로
+
+
 def test_b1_b2_recent_8k_filings_sit_by_their_company(db, world):
     earnings, vote = (
         "filing:0000319201-26-000032",

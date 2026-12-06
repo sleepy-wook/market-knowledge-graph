@@ -2,6 +2,7 @@
 자료는 2026년치 실제 응답을 녹화한 것(FRED CSV · 발표 일정 · 연준 성명 7건 · 연준법 2A조 쪽)."""
 
 from datetime import date
+from decimal import Decimal
 
 import pytest
 from conftest import make_llm
@@ -65,6 +66,31 @@ def test_c2_march_cpi_appears_on_its_release_day(db, chain):
     march = next(e for e in flow.read(db, since=SINCE)["events"] if e["key"] == "cpi-2026-03")
     assert march["known"] == date(2026, 4, 10) and "전월 대비 +0.9%" in march["title"]
     assert march["url"] == "https://www.bls.gov/news.release/archives/cpi_04102026.htm"
+
+
+def test_c4_a_cpi_release_with_a_missing_month_is_still_an_event(db, chain):
+    # 2025-10 값은 셧다운으로 발표되지 않았다(녹화한 FRED 자료 그대로) → 2026-10은 1년 전 값이 없다
+    october = next(e for e in flow.read(db, since=SINCE)["events"] if e["key"] == "cpi-2026-10")
+    assert october["title"] == "10월 소비자물가: 전월 대비 +0.4% (1년 전 값이 없음)"
+    assert october["known"] == date(2026, 11, 10)
+    nov = date(2025, 11, 1)
+    assert flow.cpi_title(nov, Decimal(110), None, Decimal(100)) == "11월 소비자물가: 전년 대비 +10.0% (전월 값이 없음)"
+    assert flow.cpi_title(nov, Decimal(110), None, None) == "11월 소비자물가 발표 (전월 · 1년 전 값이 없음)"
+
+
+def test_c5_a_fed_release_without_a_rate_decision_is_not_a_meeting(db, fake_fetch):
+    other = flow.FOMC_URL.format(ymd="20260822")  # 예: 2025-08-22 장기 목표 · 정책 전략 성명 개정 발표
+
+    def fetch(url):
+        if url == other:
+            return b"<html><p>The Committee approved updates to its Statement on Longer-Run Goals.</p></html>"
+        body = fake_fetch(url)
+        link = b'<a href="/newsevents/pressreleases/monetary20260822a.htm">Statement</a>'
+        return body + link if url == flow.FOMC_CALENDAR else body
+
+    flow.sync(db, fetch, None, TODAY, since=SINCE)
+    keys = {r["key"] for r in db.execute("SELECT key FROM event WHERE kind = 'fomc'")}
+    assert "fomc-2026-08-22" not in keys and "fomc-2026-10-28" in keys
 
 
 def test_c3_only_quotes_found_in_the_source_between_known_points(db, chain):

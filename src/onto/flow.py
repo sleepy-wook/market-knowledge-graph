@@ -274,6 +274,16 @@ def _pct(new: Decimal, old: Decimal) -> Decimal:
     return ((new / old - 1) * 100).quantize(Decimal("0.1"))
 
 
+def cpi_title(period: date, value: Decimal, prev: Decimal | None, year_ago: Decimal | None) -> str:
+    """물가 발표 사건의 제목. 전월 · 1년 전 값이 없으면 그 비교는 빼고 없다고 적는다(지어내지 않는다)."""
+    said = [
+        f"{name} 대비 {_pct(value, old):+}%" for name, old in (("전월", prev), ("전년", year_ago)) if old is not None
+    ]
+    gone = [name for name, old in (("전월", prev), ("1년 전", year_ago)) if old is None]
+    head = f"{period.month}월 소비자물가" + (": " + ", ".join(said) if said else " 발표")
+    return head + (f" ({' · '.join(gone)} 값이 없음)" if gone else "")
+
+
 def _months_back(d: date, n: int) -> date:
     y, m = divmod(d.year * 12 + d.month - 1 - n, 12)
     return date(y, m + 1, 1)
@@ -314,22 +324,20 @@ def sync(conn, fetch, llm, today: date, since: date = START, reread: bool = Fals
                 (sid, period, value, known),
             ).rowcount
 
-    # 3. 물가 발표를 사건으로: 제목에 그달 숫자를 적는다
+    # 3. 물가 발표를 사건으로: 제목에 그달 숫자를 적는다(비교할 달 값이 없으면 그 비교만 뺀다. 예: 2025-10은 셧다운으로 없음)
     cpi = {r["period"]: r for r in conn.execute("SELECT period, value, known FROM observation WHERE series_id = 'cpi'")}
     for period, row in cpi.items():
-        prev, year_ago = cpi.get(_months_back(period, 1)), cpi.get(_months_back(period, 12))
-        if period < since or not prev or not year_ago:
+        if period < since:
             continue
-        title = (
-            f"{period.month}월 소비자물가: 전월 대비 {_pct(row['value'], prev['value']):+}%, "
-            f"전년 대비 {_pct(row['value'], year_ago['value']):+}%"
-        )
+        prev, year_ago = cpi.get(_months_back(period, 1)), cpi.get(_months_back(period, 12))
+        title = cpi_title(period, row["value"], prev and prev["value"], year_ago and year_ago["value"])
         url = CPI_URL.format(mdy=row["known"].strftime("%m%d%Y"))
         n["events"] += _add_event(
             conn, f"cpi-{period:%Y-%m}", "cpi", row["known"], row["known"], title, "BLS", url, "cpi"
         )
 
-    # 4. 연준 성명: 일정 페이지에 HTML 성명이 걸린 회의만
+    # 4. 연준 성명: 일정 페이지에 HTML 성명이 걸린 회의만. 금리 결정 문장이 없는 발표(예: 2025-08-22 장기 목표 · 전략 개정)는
+    #    회의 결정이 아니라 넣지 않는다(넣지 않았으니 다음 날 다시 받아 보지만 한 쪽뿐이다)
     have = {r["key"]: r for r in conn.execute("SELECT id, key, url, happened, read_at FROM event WHERE kind = 'fomc'")}
     pages: dict[str, str] = {}
     calendar = fetch(FOMC_CALENDAR).decode("utf-8", "replace")
@@ -346,9 +354,11 @@ def sync(conn, fetch, llm, today: date, since: date = START, reread: bool = Fals
         if day < since or key in have:
             continue
         url = FOMC_URL.format(ymd=ymd)
-        pages[url] = html_to_text(fetch(url).decode("utf-8", "replace"))
-        d = parse_decision(pages[url])
-        title = f"연준: {d[0]} ({d[1]:.2f}~{d[2]:.2f}%)" if d else "연준 성명"
+        text = html_to_text(fetch(url).decode("utf-8", "replace"))
+        if not (d := parse_decision(text)):
+            continue
+        pages[url] = text
+        title = f"연준: {d[0]} ({d[1]:.2f}~{d[2]:.2f}%)"
         n["events"] += _add_event(conn, key, "fomc", day, day, title, "연준", url, "policy")
     # 5. 아직 안 읽은 성명에서 주장 뽑기. 그날까지 알려진 최근 반년의 손으로 넣은 사건만 이을 수 있다
     if llm is not None:

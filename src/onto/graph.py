@@ -231,7 +231,14 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
                      archive_url(r["cik"], r["accession"], r["document"]))  # fmt: skip
             continue
         latest: dict[tuple, dict] = {}  # 고객마다 가장 최근 회계연도 한 줄
-        for i, r in enumerate(rows):
+        # 이름 없는 고객은 비중으로만 구분돼 해마다 다른 점이 된다(10-K 하나에 3년치) → 그 회사의 가장 최근 회계연도 것만
+        newest = {}
+        for r in rows:
+            if not r["object_cik"] and not r["object_name"]:
+                newest[r["cik"]] = max(newest.get(r["cik"], 0), r["fiscal_year"])
+        for r in rows:
+            if not r["object_cik"] and not r["object_name"] and r["fiscal_year"] < newest[r["cik"]]:
+                continue
             who = f"company:{r['object_cik']}" if r["object_cik"] else f"name:{r['object_name']}" if r["object_name"] \
                 else f"anon:{r['cik']}:{r['share']}"  # fmt: skip
             if (r["cik"], who) not in latest or r["fiscal_year"] > latest[(r["cik"], who)]["fiscal_year"]:

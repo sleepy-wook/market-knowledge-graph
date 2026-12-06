@@ -75,6 +75,7 @@ table.hold .none { color: var(--dim); }
 .moved .who { margin: 2px 0 0; font-size: 14px; color: var(--dim); }
 .moved .cite { margin: 6px 0 0; }
 .moved summary { margin: 6px 0 0; font-size: 13px; color: var(--gold); cursor: pointer; }
+.health { color: var(--gold); }  /* 매일 점검(onto check)에서 문제가 나온 날만 */
 @media (max-width: 520px) { table.hold td span { display: block; } .hide-sm { display: none; } }
 </style>
 </head>
@@ -90,6 +91,7 @@ table.hold .none { color: var(--dim); }
   <div class="counts" id="counts"></div>
   <div id="app"><p class="empty">불러오는 중</p></div>
   <footer class="note">
+    <p class="health" id="health" hidden></p>
     <p>수량과 금액은 공개하지 않습니다. 나눠 산 것은 비중(%)으로만 보입니다. 개인 기록이며 투자 권유가 아닙니다.</p>
     <p>맨 위 비중은 증권사 잔고(미국 주식과 달러 현금)로 하루 한 번 계산합니다. 같이 움직이는 정도는 최근 100거래일 일별 수익률의 상관입니다. 등락은 마지막 장 마감일의 전 거래일 대비입니다.</p>
     <p>현재가와 차트는 TradingView 위젯입니다(미국 주식 약 15분 지연).</p>
@@ -321,6 +323,11 @@ async function main() {
     const body = await r.json();
     plans = body.plans;
     if (body.mine) mineBox(body.mine);
+    if (body.health && body.health.problems.length) {
+      const h = document.getElementById("health");
+      h.textContent = "오늘 점검: " + body.health.problems.join(" · ");
+      h.hidden = false;
+    }
   } catch (err) {
     app.replaceChildren(el("p", "empty", "계획을 불러오지 못했습니다. 잠시 뒤 새로 고쳐 주세요."));
     return;
