@@ -1,0 +1,7 @@
+{"claims": [
+ {"from": "y2", "to": "dollar", "strength": 2, "quote": "The widening of interest rate differentials between the AFEs and the U.S. helped drive the appreciation of the U.S. dollar."},
+ {"from": "unrate", "to": "decision", "strength": 1, "quote": "The unemployment rate edged up to 4.2 percent in September but remained 0.2 percentage point below its average in the second half of 2025."},
+ {"from": "news-2026-03-01-1", "to": "brent", "strength": 2, "quote": "Headline inflation remained above target levels in most foreign economies, largely reflecting rises in energy prices this year due to the Middle East conflict."},
+ {"from": "cpi", "to": "decision", "strength": 3, "quote": "Inflation forced the Committee to act."},
+ {"from": "rate_hike_cycle", "to": "decision", "strength": 3, "quote": "On net, nominal Treasury yields and inflation compensation were little changed, broad equity prices were marginally higher, and the dollar was stronger."}
+]}

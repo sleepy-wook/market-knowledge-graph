@@ -35,5 +35,6 @@
  "https://en.wikipedia.org/w/api.php?action=parse&page=Portal:Current_events/2026_March_4&prop=wikitext&format=json": "news/2026_March_4.json",
  "https://en.wikipedia.org/w/api.php?action=parse&page=Portal:Current_events/2026_March_5&prop=wikitext&format=json": "news/2026_March_5.json",
  "https://en.wikipedia.org/w/api.php?action=parse&page=Portal:Current_events/2026_November_12&prop=wikitext&format=json": "news/2026_November_12.json",
- "https://www.federalreserve.gov/aboutthefed/section2a.htm": "flow/fed_act_2a.html"
+ "https://www.federalreserve.gov/aboutthefed/section2a.htm": "flow/fed_act_2a.html",
+ "https://www.federalreserve.gov/monetarypolicy/fomcminutes20261028.htm": "flow/fomcminutes_20261028.html"
 }

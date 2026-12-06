@@ -175,6 +175,7 @@ CREATE TABLE IF NOT EXISTS exposure (
 -- 마일스톤 6: 바깥 사건(위키백과 '오늘의 사건'에서 고른 줄). quote: 받은 날의 그 줄 원문, via: 그 줄이 있던 날짜 페이지
 ALTER TABLE event ADD COLUMN IF NOT EXISTS quote text;
 ALTER TABLE event ADD COLUMN IF NOT EXISTS via text;
+ALTER TABLE event ADD COLUMN IF NOT EXISTS minutes_read date;	-- fomc: 그 회의 의사록에서 주장을 뽑은 날(flow.read_minutes, 두 번 읽지 않게)
 -- 이미 읽은 날(두 번 받지 않게)
 CREATE TABLE IF NOT EXISTS news_day (
 	day			date PRIMARY KEY,

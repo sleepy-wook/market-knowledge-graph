@@ -5,6 +5,7 @@
   주장  출처가 말한 "A → B". 연준 성명에서는 AI가 뽑되, 이미 있는 점끼리만 잇고 인용문이 원문에 그대로 있을 때만 받는다
         코드가 만드는 주장(extracted_by 'rule'): 연준법 2A조(지표 → 연준법) · 성명의 결정 문장(연준 → 기준금리)
         · 성명 문장에 지표 이름이 나온 것(지표 → 연준, 언급만). 인용문은 원문에서 그대로 잘라 대조한다
+        의사록(read_minutes): 성명과 같은 방식에 달러 · 국채 금리 항목을 더한다. 주장의 날짜는 회의일이 아니라 의사록 발표일
 
 fetch(url) -> bytes, llm(prompt) -> str (테스트는 가짜를 넘긴다).
 """
@@ -24,6 +25,9 @@ RELEASES = "https://alfred.stlouisfed.org/release/downloaddates?rid={rid}&ff=txt
 HISTORY = 24  # since보다 이만큼(달) 앞에서부터 받는다: 전년 대비 계산과 '평소 움직임' 기준용
 FOMC_CALENDAR = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
 FOMC_URL = "https://www.federalreserve.gov/newsevents/pressreleases/monetary{ymd}a.htm"
+# 의사록: 회의 3주 뒤 나온다. 일정 페이지의 "HTML <br> (Released November 18, 2026)"에서 주소와 발표일을 읽는다
+MINUTES_URL = "https://www.federalreserve.gov/monetarypolicy/fomcminutes{ymd}.htm"
+MINUTES_SOURCE = "연준 의사록"
 CPI_URL = "https://www.bls.gov/news.release/archives/cpi_{mdy}.htm"
 # 연준법 2A조: 연준이 좇아야 할 목표. 마지막 개정일을 '말한 날'로 둔다(조문 끝의 개정 이력: Dec. 27, 2000)
 LAW_URL = "https://www.federalreserve.gov/aboutthefed/section2a.htm"
@@ -63,22 +67,39 @@ YOY = {k for k, v in SERIES.items() if v[5]}
 
 _RELEASE_DAY = re.compile(r"^(\d{4}-\d{2}-\d{2})\s*$", re.MULTILINE)
 _STATEMENT = re.compile(r"pressreleases/monetary(\d{8})a\.htm")
+_MINUTES = re.compile(r'fomcminutes(\d{8})\.htm">HTML</a>\s*<br>\s*\(Released ([A-Z][a-z]+ \d{1,2}, \d{4})\)')
 _DECISION = re.compile(
     r"decided to (maintain|keep|raise|lower) the target range for the federal funds rate"
     r"(?: by [\d/‑-]+ percentage points?)? (?:at|to) ([\d/‑-]+) to ([\d/‑-]+) percent"
 )
 _ACTION = {"maintain": "동결", "keep": "동결", "raise": "인상", "lower": "인하"}
 
-PROMPT = """Below is an official Federal Reserve statement dated {day}.
-List the links that the statement itself makes between the items below.
+ITEMS = {
+    "decision": "the policy decision announced in this statement",
+    "cpi": "consumer price inflation in the United States",
+    "cpi_energy": "energy prices",
+    "brent": "crude oil prices",
+    "unrate": "unemployment and labor market conditions",
+}
+# 의사록은 금융시장 쪽(달러 · 국채 금리)도 다룬다
+MINUTES_ITEMS = {
+    **ITEMS,
+    "decision": "the policy decision made at this meeting",
+    "dollar": "the foreign exchange value of the U.S. dollar",
+    "y2": "2-year Treasury yields",
+    "y10": "10-year and other longer-term Treasury yields",
+}
+# 문서 종류: (프롬프트 첫 줄의 문서, 둘째 줄의 낱말, 항목). 성명 쪽은 의사록 전과 같은 프롬프트가 나온다
+DOCS = {
+    "statement": ("an official Federal Reserve statement", "statement", ITEMS),
+    "minutes": ("the official minutes of a Federal Open Market Committee meeting", "minutes", MINUTES_ITEMS),
+}
+
+PROMPT = """Below is {doc} dated {day}.
+List the links that the {noun} itself makes between the items below.
 
 Items (use these ids only, never invent one):
-- decision: the policy decision announced in this statement
-- cpi: consumer price inflation in the United States
-- cpi_energy: energy prices
-- brent: crude oil prices
-- unrate: unemployment and labor market conditions
-{events}
+{items}
 Reply with JSON only, no other text:
 {{"claims": [{{"from": id, "to": id, "strength": 1 | 2 | 3, "quote": str}}]}}
 
@@ -106,6 +127,17 @@ def parse_release_days(text: str) -> list[date]:
     return sorted({date.fromisoformat(s) for s in _RELEASE_DAY.findall(text)})
 
 
+def parse_minutes(page: str) -> dict[date, tuple[str, date]]:
+    """일정 페이지 → {회의일: (의사록 주소, 발표일)}. 발표일이 안 적힌 의사록은 뺀다(날짜를 짐작하지 않는다)."""
+    return {
+        datetime.strptime(ymd, "%Y%m%d").date(): (
+            MINUTES_URL.format(ymd=ymd),
+            datetime.strptime(day, "%B %d, %Y").date(),
+        )
+        for ymd, day in _MINUTES.findall(page)
+    }
+
+
 def _frac(s: str) -> Decimal:
     """'3-3/4' → 3.75, '1/4' → 0.25, '4' → 4 (연준은 줄 안 바뀌는 하이픈 U+2011도 쓴다)"""
     whole, _, part = s.replace("‑", "-").rpartition("-")
@@ -128,13 +160,24 @@ def _statement_body(text: str) -> str:
     return text[a + 6 : b] if 0 <= a < b else text[:6000]
 
 
-def extract_claims(text: str, day: date, allowed: dict[str, str], llm) -> tuple[list[dict], list[dict]]:
-    """(통과, 거절). allowed: {id: 설명} 중 지표 · decision 말고 더 쓸 수 있는 사건들.
+def _minutes_body(text: str) -> str:
+    """의사록 페이지 글에서 본문만: 제목부터 표결 앞까지(참석자 명단 · 메뉴 · 바닥글 빼고). 못 찾으면 앞부분."""
+    a = text.find("Minutes of the Federal Open Market Committee")
+    b = text.find("Voting for", a)
+    return text[a:b] if 0 <= a < b else text[:40000]
+
+
+def extract_claims(
+    text: str, day: date, allowed: dict[str, str], llm, kind: str = "statement"
+) -> tuple[list[dict], list[dict]]:
+    """(통과, 거절). allowed: {id: 설명} 중 지표 · decision 말고 더 쓸 수 있는 사건들. kind: DOCS의 문서 종류.
     통과한 것: {"from", "to", "strength"(1~3), "kind"(strength 1이면 mention, 아니면 cause), "quote"}.
-    거절 이유: unknown_id(없는 점) · same_ends · bad_strength · quote_not_found(인용문이 원문에 없음)."""
-    ids = {"decision", "cpi", "cpi_energy", "brent", "unrate", *allowed}
-    events = "".join(f"- {k}: {v}\n" for k, v in allowed.items())
-    answer = llm(PROMPT.format(day=day, events=events, text=_statement_body(text)))
+    거절 이유: unknown_id(없는 점) · same_ends · bad_strength · too_long(300자 넘는 인용) · quote_not_found(인용문이 원문에 없음)."""
+    doc, noun, items = DOCS[kind]
+    ids = {*items, *allowed}
+    listed = "".join(f"- {k}: {v}\n" for k, v in {**items, **allowed}.items())
+    body = _minutes_body(text) if kind == "minutes" else _statement_body(text)
+    answer = llm(PROMPT.format(doc=doc, noun=noun, day=day, items=listed, text=body))
     kept, rejected = [], []
     for c in _json(answer).get("claims", []):
         c = {"from": c.get("from"), "to": c.get("to"), "strength": c.get("strength"), "quote": c.get("quote") or ""}
@@ -145,6 +188,8 @@ def extract_claims(text: str, day: date, allowed: dict[str, str], llm) -> tuple[
             rejected.append({**c, "reason": "same_ends"})
         elif c["strength"] not in (1, 2, 3):
             rejected.append({**c, "reason": "bad_strength"})
+        elif len(c["quote"]) > 300:
+            rejected.append({**c, "reason": "too_long"})
         elif not verify_quote(c["quote"], text):
             rejected.append({**c, "reason": "quote_not_found"})
         else:
@@ -321,6 +366,37 @@ def _read_statements(conn, fetch, llm, today: date, since: date, reread: bool, p
                 c["quote"], True, "연준", ev["url"], getattr(llm, "model", None),
             )  # fmt: skip
         conn.execute("UPDATE event SET read_at = %s WHERE id = %s", (today, ev["id"]))
+
+
+def read_minutes(conn, fetch, llm, today: date, since: date = START) -> dict:
+    """성명을 넣어 둔 회의 중 의사록이 나왔고 아직 안 읽은 것에서 AI로 주장을 뽑는다. 한 번 읽은 의사록은 다시 읽지 않는다(0건이어도).
+    주장의 날짜는 의사록 발표일, 출처는 의사록 주소. decision은 그 회의의 사건. 의사록마다 커밋한다(중간에 멈춰도 읽은 것은 남게).
+    돌려주는 값: {"minutes", "claims", "rejected"} 읽은 의사록 · 들어간 주장 · 버린 주장."""
+    n = dict.fromkeys(("minutes", "claims", "rejected"), 0)
+    listing = parse_minutes(fetch(FOMC_CALENDAR).decode("utf-8", "replace"))
+    todo = conn.execute(
+        "SELECT id, happened FROM event WHERE kind = 'fomc' AND minutes_read IS NULL AND happened >= %s ORDER BY happened",
+        (since,),
+    ).fetchall()
+    for ev in [e for e in todo if e["happened"] in listing]:
+        url, released = listing[ev["happened"]]
+        text = html_to_text(fetch(url).decode("utf-8", "replace"))
+        near = conn.execute(
+            "SELECT key, title, happened FROM event WHERE kind = 'news' AND known <= %s AND happened >= %s",
+            (released, released - timedelta(days=180)),
+        ).fetchall()
+        allowed = {r["key"]: f"{r['title']} ({r['happened']})" for r in near}
+        kept, bad = extract_claims(text, ev["happened"], allowed, llm, "minutes")
+        n["rejected"] += len(bad)
+        for c in kept:
+            n["claims"] += _add_claim(
+                conn, _end(conn, c["from"], ev["id"]), _end(conn, c["to"], ev["id"]), c["strength"], released,
+                c["quote"], True, MINUTES_SOURCE, url, getattr(llm, "model", None),
+            )  # fmt: skip
+        conn.execute("UPDATE event SET minutes_read = %s WHERE id = %s", (today, ev["id"]))
+        conn.commit()
+        n["minutes"] += 1
+    return n
 
 
 def add_event(conn, title: str, happened: date, url: str, source: str, known: date | None = None) -> str:

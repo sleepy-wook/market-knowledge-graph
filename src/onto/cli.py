@@ -1,4 +1,4 @@
-"""명령줄: onto add KLAC [--since 2026-09-01] · onto watch add|remove|list(관심 종목) · onto refresh(관심 종목 전부 받기) · onto flow-sync(지표 · 연준 성명 · 주장) · onto news-sync(바깥 사건) · onto story-sync(이야기 노드) · onto ask(AI가 매일 묻고 답한 것) · onto sync-kis(선택 부품: KIS 자동 기록)."""
+"""명령줄: onto add KLAC [--since 2026-09-01] · onto watch add|remove|list(관심 종목) · onto refresh(관심 종목 전부 받기) · onto flow-sync(지표 · 연준 성명 · 주장) · onto minutes-sync(연준 의사록의 주장) ·onto news-sync(바깥 사건) · onto story-sync(이야기 노드) · onto ask(AI가 매일 묻고 답한 것) · onto sync-kis(선택 부품: KIS 자동 기록)."""
 
 import argparse
 import os
@@ -67,7 +67,9 @@ def main(argv: list[str] | None = None) -> None:
     wa.add_argument("action", choices=("add", "remove", "list"))
     wa.add_argument("ticker", nargs="?")
     wa.add_argument("--note")
-    sub.add_parser("refresh", help="관심 종목 전부의 새 공시 · 임원 매매를 받는다(KIS 키가 있으면 보유 종목도 관심 종목에 넣는다)")
+    sub.add_parser(
+        "refresh", help="관심 종목 전부의 새 공시 · 임원 매매를 받는다(KIS 키가 있으면 보유 종목도 관심 종목에 넣는다)"
+    )
     sub.add_parser("ask", help="AI가 오늘의 소재로 묻고 도구를 불러 답한 것을 공개 화면용으로 저장한다(하루 한 번)")
     k = sub.add_parser("sync-kis", help="KIS 잔고 · 체결로 매매 계획의 샀다 · 팔았다를 적는다(KIS 키가 있을 때만)")
     k.add_argument("--dry-run", action="store_true", help="무엇을 적을지만 보여 주고 DB는 그대로 둔다")
@@ -75,6 +77,10 @@ def main(argv: list[str] | None = None) -> None:
     f.add_argument("--since", type=date.fromisoformat, help="이 날부터(기본 2022-01-01)")
     f.add_argument("--no-llm", action="store_true", help="주장 뽑기는 건너뛴다(AI 키 없이)")
     f.add_argument("--reread", action="store_true", help="읽은 성명도 다시 읽어 주장을 갈아 끼운다(AI 비용이 든다)")
+    m = sub.add_parser(
+        "minutes-sync", help="연준 의사록: 성명을 넣어 둔 회의의 의사록에서 주장을 뽑는다(AI 비용, 한 건 한 번)"
+    )
+    m.add_argument("--since", type=date.fromisoformat, help="이 날 뒤 회의부터(기본 2022-01-01)")
     w = sub.add_parser("news-sync", help="바깥 사건: 위키백과 '오늘의 사건' 목록에서 고른 줄을 사건으로 넣는다")
     w.add_argument("--since", type=date.fromisoformat, help="이 날부터(기본 2026-01-01)")
     t = sub.add_parser(
@@ -118,6 +124,18 @@ def main(argv: list[str] | None = None) -> None:
             )
         print(f"{date.today()} flow-sync: {stats}")
         return
+    if args.cmd == "minutes-sync":
+        from onto import flow
+
+        if missing := [k for k in ("ONTO_DSN", "ANTHROPIC_API_KEY") if not os.environ.get(k)]:
+            raise SystemExit(f"{', '.join(missing)}가 없다(.env). 값은 출력하지 않는다")
+        with connect(os.environ["ONTO_DSN"]) as conn:
+            apply_schema(conn)
+            stats = flow.read_minutes(
+                conn, SecClient(None, per_second=2.0), claude_llm(), date.today(), since=args.since or flow.START
+            )
+        print(f"{date.today()} minutes-sync: {stats}")
+        return
     if args.cmd == "news-sync":
         from onto import news
 
@@ -148,7 +166,12 @@ def main(argv: list[str] | None = None) -> None:
         with connect(os.environ["ONTO_DSN"]) as conn:
             apply_schema(conn)
             stats = story.sync(
-                conn, story.Gal(args.workers), claude_llm(), date.today(), since=args.since or story.START, names=names,
+                conn,
+                story.Gal(args.workers),
+                claude_llm(),
+                date.today(),
+                since=args.since or story.START,
+                names=names,
                 judge=claude_llm(JUDGE_MODEL),
             )
         print(f"{date.today()} story-sync: {stats}")
@@ -180,7 +203,9 @@ def main(argv: list[str] | None = None) -> None:
                 elif args.action == "remove":
                     print(args.ticker.upper(), "뺌" if ingest.watch_remove(conn, args.ticker) else "관심 종목이 아님")
                 for r in queries.watchlist(conn):
-                    print(f"  {r['ticker']:<6} {r['added']}  마지막 공시 {r['last_filed'] or '없음'}  {r['note'] or ''}")
+                    print(
+                        f"  {r['ticker']:<6} {r['added']}  마지막 공시 {r['last_filed'] or '없음'}  {r['note'] or ''}"
+                    )
         except ValueError as e:
             raise SystemExit(str(e)) from None
         return

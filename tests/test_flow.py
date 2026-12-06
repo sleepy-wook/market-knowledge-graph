@@ -105,6 +105,63 @@ def test_manual_entries_are_checked(db, chain):
     )  # 같은 출처의 같은 주장
 
 
+MINUTES_URL = "https://www.federalreserve.gov/monetarypolicy/fomcminutes20261028.htm"
+
+
+@pytest.fixture
+def minutes(db, chain, fake_fetch):
+    llm = make_llm("minutes_claims")
+    stats = flow.read_minutes(db, fake_fetch, llm, TODAY, since=SINCE)
+    return stats, llm
+
+
+def from_minutes(db, asof=None) -> set:
+    claims = flow.read(db, asof=asof, since=SINCE)["claims"]
+    return {(c["from"], c["to"], c["kind"], c["stated"], c["url"]) for c in claims if c["source"] == "연준 의사록"}
+
+
+def test_m1_minutes_listing_gives_url_and_release_day(fake_fetch):
+    got = flow.parse_minutes(fake_fetch(flow.FOMC_CALENDAR).decode("utf-8"))
+    assert got == {date(2026, 10, 28): (MINUTES_URL, date(2026, 11, 18))}  # 9월 의사록은 발표일이 없어 빠진다
+
+
+def test_m2_minutes_claims_carry_the_minutes_link_and_release_day(db, minutes):
+    stats, llm = minutes
+    assert from_minutes(db) == {
+        ("series:y2", "series:dollar", "cause", date(2026, 11, 18), MINUTES_URL),
+        ("series:unrate", "event:fomc-2026-10-28", "mention", date(2026, 11, 18), MINUTES_URL),  # decision = 그 회의
+    }
+    # 원문에 없는 인용 · 없는 점 · 발표 전 180일 밖의 뉴스(3월 1일)는 버린다
+    assert stats == {"minutes": 1, "claims": 2, "rejected": 3}
+    assert "- dollar:" in llm.prompts[0] and "- y10:" in llm.prompts[0] and "news-2026-03-01-1" not in llm.prompts[0]
+    assert "Skip to main content" not in llm.prompts[0] and "Last Update" not in llm.prompts[0]  # 본문만 보낸다
+
+
+def test_m3_minutes_are_read_once(db, minutes, fake_fetch):
+    _, llm = minutes
+    before = len(fake_fetch.calls)
+    again = flow.read_minutes(db, fake_fetch, llm, TODAY, since=SINCE)
+    assert again == {"minutes": 0, "claims": 0, "rejected": 0} and len(llm.prompts) == 1
+    assert MINUTES_URL not in fake_fetch.calls[before:]
+
+
+def test_m4_minutes_with_no_link_are_not_read_again(db, chain, fake_fetch):
+    calls = []
+
+    def nothing(prompt):
+        calls.append(prompt)
+        return '{"claims": []}'
+
+    assert flow.read_minutes(db, fake_fetch, nothing, TODAY, since=SINCE) == {"minutes": 1, "claims": 0, "rejected": 0}
+    flow.read_minutes(db, fake_fetch, nothing, TODAY, since=SINCE)
+    assert len(calls) == 1
+
+
+def test_m5_minutes_claims_appear_on_the_release_day(db, minutes):
+    assert not from_minutes(db, asof=date(2026, 11, 17))
+    assert len(from_minutes(db, asof=date(2026, 11, 18))) == 2
+
+
 def rules(db) -> dict:
     """코드가 만든 선: (from, to) → 주장"""
     return {(c["from"], c["to"]): c for c in flow.read(db, since=EVER)["claims"] if c["by"] == "rule"}
