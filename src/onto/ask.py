@@ -38,6 +38,7 @@ Rules:
 - Say "the source says ..." rather than asserting causes yourself. Do not connect facts that no source connected.
 - No investment advice, no buy/sell wording, no forecasts or price targets.
 - Write the answer in Korean, friendly 해요체 and everyday words, 3 to 6 sentences.
+- Start with the answer itself: no opening line such as "정리해 드릴게요". Do not use the graph's own words (점, 선, 묶음, 그래프, node, link).
 - Finish with one JSON object and nothing after it:
   {"answer": "...", "sources": ["url", ...]}
   "sources" lists 1 to 5 URLs, each copied exactly from a tool result. Do not put URLs inside "answer"."""
@@ -54,10 +55,12 @@ State only what the tool results say. Say "공시에 따르면" rather than asse
 Write the answer in Korean, friendly 해요체 and everyday words, in exactly this shape (one line each):
 살지 말지는 말하지 않을게요. 대신 사기 전에 볼 것을 모았어요.
 1. 최근에 있었던 일: filings of the last 90 days and stories naming the company, with dates
-2. 회사가 영향받는다고 밝힌 지표: which indicator, what the 10-K sentence says in a few words, how much it moved in 91 days
+2. 회사가 영향받는다고 밝힌 지표: one short sentence per indicator, shaped like
+   "<지표>(지금 <값>, 91일 동안 <변화>): 공시에 따르면 <10-K 문장을 쉬운 말로 짧게>."
 3. 큰 고객: customer links and the filing's wording of their share
 4. 마지막 실적 발표: the date of the latest 8-K with item 2.02
-If the tools return nothing for an item, write "자료 없음" for it.
+If the tools return nothing for an item, write "자료가 없어요" for it.
+Do not use the graph's own words (점, 선, 묶음, 그래프, node, link).
 Finish with one JSON object and nothing after it:
 {"answer": "...", "sources": ["url", ...]}
 "sources" lists 1 to 5 URLs, each copied exactly from a tool result. Do not put URLs inside "answer"."""
@@ -91,6 +94,7 @@ The question must be answerable from a knowledge graph that holds sourced facts 
 The graph cannot rank, measure "how unusual" or explain on its own: it can only show what sources stated.
 So ask what sources said about the subject or what it is connected to ("links" below lists its connections),
 not how big a move was. Do not ask what to buy or sell, and do not ask about the future. One sentence, under 60 characters.
+Keep it plain like speech: avoid stiff written phrases such as "~에 대해", "~라는 보도", "~관련" ("젠슨 황 간첩 얘기 뭐예요?", not "젠슨 황이 표적이라는 보도에 대해 뭐라고 나왔어요?").
 Reply with one JSON object: {"question": "..."}
 
 Subject: """

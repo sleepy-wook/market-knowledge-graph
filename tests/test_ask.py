@@ -92,7 +92,7 @@ def test_an_answer_is_stored_with_its_steps_and_sources(loaded):
 
 def test_story_and_indicator_questions_are_asked_like_a_retail_investor():
     assert "개미" in ask.ASK and "해요체" in ask.ASK and "Do not ask what to buy or sell" in ask.ASK
-    assert "Never answer that" in ask.SYSTEM_BUY and "자료 없음" in ask.SYSTEM_BUY
+    assert "Never answer that" in ask.SYSTEM_BUY and "자료가 없어요" in ask.SYSTEM_BUY
 
 
 @pytest.mark.parametrize(

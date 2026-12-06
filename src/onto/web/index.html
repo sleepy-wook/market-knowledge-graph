@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>출처 지도</title>
-<meta name="description" content="지표 · 연준 · 사건 · 회사를 출처가 말한 연결로만 이은 지도. AI가 이 지도를 읽고 답한 질문을 누르면 읽은 점이 차례로 켜집니다.">
+<meta name="description" content="지표, 연준, 사건, 회사를 출처가 말한 연결로만 이은 지도. AI가 이 지도를 읽고 답한 질문을 누르면 읽은 점이 차례로 켜집니다.">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/site.css">
 <style>
@@ -197,7 +197,7 @@ const EXPOSED = { 3: "실적이 실제로 바뀌었다고 씀", 2: "영향받는
 const PART = { links: "연결", move: "움직임", recent: "최근성" };
 const WHY = {
   links: () => "그날 살아 있는 선의 무게를 더해 9로 나눔",
-  move: (n) => ({ indicator: "최근 91일 변화 ÷ (평소 변화 × 3)", fed: "기준금리의 최근 91일 변화", event: "이어진 지표가 사건 뒤 91일 안에 움직인 폭", story: "그날 기사 건수 ÷ 평소 건수, 5배면 1" })[n.type] || "가격을 다루지 않아 0",
+  move: (n) => ({ indicator: "최근 91일 변화를 평소 변화의 3배로 나눔", fed: "기준금리의 최근 91일 변화", event: "이어진 지표가 사건 뒤 91일 안에 움직인 폭", story: "그날 기사 건수를 평소 건수로 나눔, 5배면 1" })[n.type] || "가격을 다루지 않아 0",
   recent: () => "마지막 새 사실에서 180일에 걸쳐 0으로",
 };
 
@@ -314,7 +314,7 @@ function show(id) {
       return li;
     }), ""));
     const p = el("p", "sub");
-    p.append("경제 매체 기사 제목을 세어 평소보다 튄 낱말을 묶은 것입니다. 한 줄은 AI가 제목을 우리말로 옮겼고, 크기는 건수로만 정합니다. 제목 자료: ", source(n.url, "GDELT 프로젝트"));
+    p.append("경제 매체 기사 제목을 세어 평소보다 튄 낱말을 묶은 것입니다. 줄마다 제목은 AI가 우리말로 옮겼고, 크기는 건수로만 정합니다. 제목 자료: ", source(n.url, "GDELT 프로젝트"));
     body.push(p);
   } else if (n.type === "listed") {
     body.push(el("p", "sub", "기사 제목에 이름이 나온 상장사입니다. SEC 회사 목록의 이름과 낱말이 같아서 붙였고, 이 회사의 공시는 받지 않았습니다. 이야기가 사라지면 이 점도 사라집니다."));
@@ -426,7 +426,7 @@ function stepBubble(b, k, n) {
     kids.push(ul);
   }
   const got = el("details", "got");
-  got.append(el("summary", "", "받은 것 그대로 보기"), el("pre", "", `${b.step.tool}(${JSON.stringify(b.step.input)})\n` + JSON.stringify(b.step.output, null, 1)));
+  got.append(el("summary", "", "도구가 돌려준 것 그대로 보기"), el("pre", "", `${b.step.tool}(${JSON.stringify(b.step.input)})\n` + JSON.stringify(b.step.output, null, 1)));
   got.addEventListener("toggle", () => { if (got.open) pause(); });
   kids.push(got);
   return bubble("ai", ...kids);
@@ -441,7 +441,7 @@ function render() {
   if (!today) msgs.push(el("p", "sys", `${data.asof}까지 알려진 것만 그린 지도입니다. 질문은 오늘 것만 있습니다. 점을 누르면 그날 살아 있던 선과 출처가 나옵니다.`));
   else {
     msgs.push(bubble("ai", el("p", "", ask.items.length
-      ? `매일 아침 이 지도를 읽고 질문 ${ask.items.length}개에 답해 둡니다. 아래에서 하나를 고르면 제가 읽은 점과 선이 읽은 차례대로 켜집니다.`
+      ? `매일 아침 이 지도를 읽고 질문 ${ask.items.length}개에 답해 둡니다. 아래에서 하나를 고르면 제가 읽은 점과 선이 그 차례대로 켜집니다.`
       : "아직 만들어 둔 질문이 없습니다. 매일 아침 한 번 만듭니다."), el("p", "small", LEGEND)));
     if (playing) {
       const item = ask.items[q];
@@ -537,12 +537,12 @@ async function draw() {
       if (n.type === "indicator") b.append(el("small", "", fmt(n.value, n.unit)));
       if (n.type === "company") {  // 공시 · 고객은 회사에 딸린 것: 마디를 따로 두지 않고 개수만 적는다(내용은 눌러서 패널에서)
         const has = (k) => data.links.filter((l) => l.to === n.id && l.kind === k).length, f = has("filing"), c = has("customer");
-        if (f || c) b.append(el("small", "", [f && `공시 ${f}`, c && `고객 ${c}`].filter(Boolean).join(" · ")));
+        if (f || c) b.append(el("small", "", [f && `공시 ${f}`, c && `고객 ${c}`].filter(Boolean).join(", ")));
       }
       if (dot) b.append(dot);
       list.append(b); items.set(n.id, { e: b, dot, col: key, base });
     };
-    const news = el("section", "col news"), nh = el("h2", "", "세상에서 일어난 일"), nl = el("div", "list"); nh.append(el("small", "", `사건 ${events.length} · 이야기 ${stories.length}`)); news.append(nh, nl);
+    const news = el("section", "col news"), nh = el("h2", "", "세상에서 일어난 일"), nl = el("div", "list"); nh.append(el("small", "", `사건 ${events.length}, 이야기 ${stories.length}`)); news.append(nh, nl);
     pick(events, nE).forEach((n, i) => { make(n, "news", i < nE, nl); if (i >= nE) rest.push(n.id); });
     more = el("div", "more"); nl.append(more, el("div", "sub", "여러 날 이어진 이야기"));
     pick(stories, nS).forEach((n, i) => make(n, "news", i < nS, nl));
@@ -551,7 +551,7 @@ async function draw() {
     inds.forEach((n) => make(n, "ind", true, il)); firms.forEach((n) => make(n, "co", true, cl));
     if (listed.length) { cl.append(el("div", "sub", "이야기에 이름이 나온 상장사")); const pills = el("div", "pills"); cl.append(pills); listed.forEach((n) => make(n, "co", true, pills)); }
     side.append(ih, il, ch, cl);
-    const rel = (t) => el("div", "rel", t); rels = [rel("말한다 →"), rel("이름이 나온다 →"), rel("노출 ↓")];
+    const rel = (t) => el("div", "rel", t); rels = [rel("말한다 →"), rel("이름이 나온다 →"), rel("영향받는다 ↓")];
     cols.append(news, el("div", "fan"), side, ...rels); lists = [nl, il, cl];
   }
 
