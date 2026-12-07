@@ -100,7 +100,8 @@ def test_an_answer_is_stored_with_its_steps_and_sources(loaded):
     )
     assert called["output"][0]["filed"] == "2026-11-06" and row["sources"] == [called["output"][0]["url"]]
     assert row["answer"].startswith("KLA는") and "sec.gov" in row["sources"][0]
-    assert chat.calls[0][0] == ask.SYSTEM and chat.calls[0][1][0]["content"] == Q
+    first = chat.calls[0][1][0]["content"]  # 질문 그대로 + 그 질문을 만든 점(출발점) id
+    assert chat.calls[0][0] == ask.SYSTEM and first.startswith(Q) and "node id series:policy" in first
     assert [t["name"] for t in chat.calls[0][2]] == ["find", "node", "recent_filings"]
 
 

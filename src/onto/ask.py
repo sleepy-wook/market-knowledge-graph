@@ -4,7 +4,8 @@
           ① 지난 7일 가장 크게 움직인 일간 지표: "<지표>이 일주일 새 27.4% 떨어졌던데 왜 그렇대요?"
           ② 7일 안에 FOMC가 있으면 그 앞두고 지난 성명이 한 말, 없으면 지난 성명이 걱정한 것
           ③ 10-K 연결이 있는 지표 중 가장 움직인 것: "<지표>가 움직이면 영향받는다고 밝힌 회사는 어디예요?"
-  답      AI가 읽기 도구 3개(TOOLS)를 직접 부르며 답한다. 부른 도구 · 넣은 값 · 돌려받은 것을 차례로 적어 둔다
+  답      AI가 읽기 도구 3개(TOOLS)를 직접 부르며 답한다. 질문을 만든 점의 id를 첫 메시지에 함께 준다(출발점).
+          부른 도구 · 넣은 값 · 돌려받은 것을 차례로 적어 둔다
   검사    출처 링크와 답 속 링크가 도구가 돌려준 링크인지 코드가 대조한다. 아니거나 출처가 없으면 버린다
           읽는 사람에게 사라 · 팔아라 하거나 스스로 값을 내다본 답(ADVICE)도 버린다
   저장    ask 표(날 · 번호). 같은 날 다시 돌리면 이미 있는 번호는 건너뛴다(AI 0번)
@@ -127,7 +128,15 @@ def subjects(g: dict) -> list[dict]:
             q = f"{d.month}월 {d.day}일 FOMC 결정 앞두고, 지난번 연준 성명엔 뭐라고 나왔어요?"
         else:
             q = "지난번 연준 성명에선 무엇을 걱정한다고 했어요?"
-        out.append({"id": "fed", "type": "fed", "label": nodes["fed"]["label"], "why": "다가오는 연준 일정과 지난 성명", "question": q})
+        out.append(
+            {
+                "id": "fed",
+                "type": "fed",
+                "label": nodes["fed"]["label"],
+                "why": "다가오는 연준 일정과 지난 성명",
+                "question": q,
+            }
+        )
     # ③ 10-K 연결이 있는 지표 중 가장 움직인 것(같으면 연결이 많은 것)
     told = {}
     for x in g.get("links", []):
@@ -229,10 +238,16 @@ def _last_json(text: str) -> dict | None:
     return found
 
 
-def answer(chat, tools: dict, question: str, used: dict) -> dict | None:
+def answer(chat, tools: dict, question: str, used: dict, start: str | None = None) -> dict | None:
     """도구를 쓰는 답 한 번. {"steps", "answer", "sources"} 또는 검사에 걸리면 None.
+    start: 질문을 만든 점의 id. 첫 메시지에 적어 둔다(코드가 이미 아는 출발점을 낱말 찾기로 헛걸음하지 않게).
     steps: [{"text": 중간에 쓴 글} | {"tool", "input", "output"}] 일어난 차례대로."""
-    messages = [{"role": "user", "content": question}]
+    first = (
+        f"{question}\n\n(This question is about node id {start}: read it with the node tool first.)"
+        if start
+        else question
+    )
+    messages = [{"role": "user", "content": first}]
     steps, seen = [], set()
     for _ in range(MAX_TURNS + 1):
         r = chat(SYSTEM, messages, TOOLS)
@@ -282,7 +297,7 @@ def sync(conn, chat, today: date) -> dict:
             stats["skipped"] += 1
             continue
         q = s["question"]
-        a = answer(chat, tools, q, used)
+        a = answer(chat, tools, q, used, s["id"])
         if a is None:
             stats["rejected"] += 1
             continue

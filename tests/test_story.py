@@ -34,21 +34,25 @@ class Feed:
         return titles("Markets steady", 6) + self.extra.get((when - D0).days, [])
 
 
-def fake_llm(same: bool = True):
-    """같은 이야기인지 물으면 same을, 한 사건인지 물으면 예를, 한 줄을 물으면 "한 줄: 첫 제목"을 답한다.
-    받은 프롬프트는 .asked · .ones · .lines에 남는다."""
+def fake_llm(same: bool = True, new: bool = True, more=(), tie=lambda prompt: []):
+    """같은 이야기인지 물으면 same(새 사실이 있는지는 new)을, 한 사건인지 물으면 예를,
+    한 줄을 물으면 "한 줄: 첫 제목"과 more(더 고른 번호)를, 지표를 물으면 tie(prompt)를 답한다.
+    받은 프롬프트는 .asked · .ones · .lines · .ties에 남는다."""
 
     def llm(prompt: str) -> str:
         if "Group A" in prompt:
             llm.asked.append(prompt)
-            return json.dumps({"same": same, "p": 0.97 if same else 0.08})
+            return json.dumps({"same": same, "new": new, "p": 0.97 if same else 0.08})
         if '"one"' in prompt:
             llm.ones.append(prompt)
             return json.dumps({"one": True, "p": 0.9})
+        if '"ties"' in prompt:
+            llm.ties.append(prompt)
+            return json.dumps({"ties": tie(prompt)})
         llm.lines.append(prompt)
-        return json.dumps({"title": "한 줄: " + prompt.split("\n- ", 1)[1].split("\n")[0]})
+        return json.dumps({"title": "한 줄: " + prompt.split("\n1. ", 1)[1].split("\n")[0], "more": list(more)})
 
-    llm.asked, llm.ones, llm.lines, llm.model = [], [], [], "fake"
+    llm.asked, llm.ones, llm.lines, llm.ties, llm.model = [], [], [], [], "fake"
     return llm
 
 
@@ -153,7 +157,8 @@ def test_4_a_cluster_that_is_not_one_event_is_dropped_by_the_judge(db):
         )  # 글로 답하면 다시 묻는다
 
     n = story.sync(db, feed, fake_llm(), day(7), since=D0, judge=judge)
-    assert (n["stories"], n["dropped"], len(asked)) == (1, 1, 3) and [s["lead"] for s in stories(db)] == ["coreweave"]
+    ones = [p for p in asked if '"one"' in p]  # judge는 지표 고르기도 받는다
+    assert (n["stories"], n["dropped"], len(ones)) == (1, 1, 3) and [s["lead"] for s in stories(db)] == ["coreweave"]
 
 
 def test_an_answer_with_reasoning_or_two_json_objects_is_read_by_its_last_one():
@@ -274,18 +279,88 @@ def test_8_retag_gives_older_stories_their_company_by_reading_their_days_again(d
 
 def story_links(db, asof: date) -> list[tuple]:
     g = graph.read(db, asof, today=date(2026, 12, 31))
-    return [(x["to"], x["match"], x["quote"][:9], x["url"][:8]) for x in g["links"] if x["kind"] == "story"]
+    return [(x["to"], x.get("match"), x["quote"][:9], x["url"][:8]) for x in g["links"] if x["kind"] == "story"]
 
 
-def test_8b_a_story_is_tied_to_an_indicator_only_by_its_own_words(db):
-    """8-나 2 · 3 · 5: 'brent' 이야기는 브렌트유로 선이 생기고(인용문은 그 낱말이 든 제목), 'coreweave' 이야기는 선이 없다."""
+def test_8b_a_story_is_tied_to_an_indicator_only_when_the_judge_picks_a_headline(db):
+    """12-07 수용 2: 'Bitcoin' 줄의 제목을 AI가 비트코인 값을 말한다고 고르면 선(인용 = 그 제목). 'Crypto' 줄은 AI가 아무것도
+    고르지 않아 제목에 crypto가 있어도 선이 없다. 목록에 없는 점 · 범위 밖 번호는 버린다."""
     db.execute(
-        "INSERT INTO series (id, name, unit, source, url) VALUES ('brent', '브렌트유', '달러', 'EIA', 'https://x');"
-        "INSERT INTO observation (series_id, period, value, known) VALUES ('brent', '2026-09-01', 72, '2026-09-01')"
+        "INSERT INTO series (id, name, unit, source, url) VALUES ('btc', '비트코인', '달러', 'Coinbase', 'https://x');"
+        "INSERT INTO observation (series_id, period, value, known) VALUES ('btc', '2026-09-01', 72000, '2026-09-01')"
     )
-    story.sync(db, Feed({6: titles("Brent", 15) + titles("Coreweave", 15)}), fake_llm(), day(7), since=D0)
-    assert story_links(db, day(6)) == [("series:brent", "brent", "Brent xbr", "https://")]
+
+    def tie(prompt: str) -> list[dict]:
+        if "1. Bitcoin" not in prompt:
+            return []
+        return [{"id": "series:btc", "headline": 1}, {"id": "series:nope", "headline": 1}, {"id": "fed", "headline": 2}]
+
+    llm = fake_llm(tie=tie)
+    story.sync(db, Feed({6: titles("Bitcoin", 15) + titles("Crypto", 15)}), llm, day(7), since=D0)
+    assert len(llm.ties) == 2 and all("series:btc: the price of bitcoin" in p for p in llm.ties)
+    assert story_links(db, day(6)) == [("series:btc", None, "Bitcoin x", "https://")]
+    tied = db.execute(
+        "SELECT s.lead, l.tied FROM story_line l JOIN story s ON s.id = l.story_id ORDER BY s.lead"
+    ).fetchall()
+    assert [(r["lead"], r["tied"]) for r in tied] == [("bitcoin", {"series:btc": 0}), ("crypto", {})]
     assert story_links(db, day(5)) == [] and story_links(db, day(6) + timedelta(days=30)) == []
+
+
+def test_12_07_a_line_keeps_at_most_two_more_headlines_that_the_model_numbers(db):
+    """12-07 수용 5: 대표 제목 + AI가 번호로 고른 제목 최대 2개. 1(대표) · 범위 밖 · 숫자 아닌 번호 · 겹친 번호는 버린다."""
+    llm = fake_llm(more=[2, 1, 99, 2, "3", True, 3, 4])
+    story.sync(db, Feed({6: titles("Coreweave", 15)}), llm, day(7), since=D0)
+    assert "12. Coreweave" in llm.lines[0] and "13. " not in llm.lines[0]  # AI에게는 제목 12개를 보인다
+    (line,) = db.execute("SELECT headline, more FROM story_line").fetchall()
+    heads = [line["headline"]] + [m["headline"] for m in line["more"]]
+    assert len(heads) == 3 == len(set(heads)) and all(set(m) == {"headline", "source", "url"} for m in line["more"])
+    assert "3. Coreweave" in llm.ties[0] and "4. " not in llm.ties[0]  # 지표는 줄에 남은 제목 셋 중에서 고른다
+
+
+def quiet_day():
+    """06에 'quantum encryption' · 'bitcoin quantum' 이야기. 07엔 대표 낱말 quantum이 없지만 이야기 낱말 둘이 든 제목이 12건
+    (bitcoin + encryption 6건, NSA의 quantum-safe + encryption 6건). 08엔 bitcoin만 든 제목 30건."""
+    return Feed({
+        6: titles("Quantum Encryption", 10) + titles("Bitcoin Quantum", 10),
+        7: titles("Bitcoin falls on encryption fears", 6) + titles("NSA urges quantum-safe encryption", 6),
+        8: titles("Bitcoin", 30),
+    })  # fmt: skip
+
+
+def test_12_07_a_story_goes_on_without_a_respike_when_titles_carry_two_of_its_words(db):
+    """12-07 수용 4: 다시 튀지 않아도 이야기 낱말 2개 이상이 든 제목이 10건 이상이면 묻고, 예면 줄이 붙는다. 낱말 하나만 든 제목은 세지 않는다."""
+    llm = fake_llm()
+    n = story.sync(db, quiet_day(), llm, day(9), since=D0)
+    assert (n["stories"], n["lines"], n["asked"]) == (1, 1, 1)  # 07에만 묻는다(08의 bitcoin 30건은 낱말 하나)
+    # 12건에는 NSA 제목 6건도 든다: 붙임표 낱말 quantum-safe의 quantum을 세지 않으면 6건뿐이라 묻지 않는다
+    assert "Bitcoin falls on encryption fears" in llm.asked[0].split("Group B:")[1]
+    lines = db.execute("SELECT day, n, p FROM story_line ORDER BY day").fetchall()
+    assert [(r["day"], r["n"], float(r["p"]) if r["p"] else None) for r in lines] == [
+        (day(6), 20, None),
+        (day(7), 0, 0.97),
+    ]
+
+
+def test_12_07_no_line_when_the_model_finds_no_new_fact(db):
+    llm = fake_llm(new=False)
+    assert story.sync(db, quiet_day(), llm, day(9), since=D0)["lines"] == 0 and len(llm.asked) == 1
+
+
+def test_12_07_recheck_fills_quiet_days_and_empty_fields_once(db):
+    """12-07 수용 6: 다시 보기는 줄이 없는 날에 새 규칙으로 줄을 붙이고, 규칙 전 줄의 빈 칸(더 고른 제목 · 지표 판정)만 채운다.
+    두 번 돌려도 줄이 늘지 않고, 새 이야기를 열지 않는다."""
+    feed = quiet_day()
+    story.sync(db, feed, fake_llm(new=False), day(9), since=D0)  # 07에 새 사실이 없다고 답한 날 = 규칙 전처럼 줄이 없다
+    db.execute("UPDATE story_line SET more = NULL, tied = NULL")  # 규칙 전에 만든 줄
+    llm = fake_llm(tie=lambda prompt: [{"id": "series:btc", "headline": 1}])
+    assert story.recheck(db, feed, llm, llm, day(9)) == {"days": 3, "lines": 1, "more": 1, "tied": 1, "asked": 1}
+    again = story.recheck(db, feed, llm, llm, day(9))
+    assert (again["lines"], again["more"], again["tied"]) == (0, 0, 0) and len(stories(db)) == 1
+    lines = db.execute("SELECT day, more, tied FROM story_line ORDER BY day").fetchall()
+    assert [(r["day"], r["more"], r["tied"]) for r in lines] == [
+        (day(6), [], {"series:btc": 0}),
+        (day(7), [], {"series:btc": 0}),
+    ]
 
 
 def test_8b_a_story_is_tied_to_its_company_and_an_unfiled_one_stands_as_a_small_dot(db):

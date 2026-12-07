@@ -1,14 +1,14 @@
 """그날의 그래프: 점, 그날 살아 있는 선, 점의 점수. 날짜를 바꾸면 그날까지 알려진 것만으로 다시 계산한다.
 
 점    지표 · 연준(회의마다가 아니라 하나) · 뉴스 사건(선이 있으면 1년, 없으면 30일) · 회사 · 큰 고객 · 회사 공시 속보(8-K, 90일)
-      · 이야기(일반 뉴스 제목에서 튄 낱말 묶음. 기사가 평소로 돌아온 채 30일이 지나면 빠진다. 아직 선이 없다)
-선    연준법 선은 늘, 연준 선은 그날 기준 가장 최근에 읽은 성명이 말할 때만, 10-K 선(고객 · 영향받는 지표)은 그날 기준 최근 10-K 것만(지표 선은 인용에 그 지표 낱말이 있을 때만),
+      · 이야기(일반 뉴스 제목에서 튄 낱말 묶음. 기사가 평소로 돌아온 채 30일이 지나면 빠진다)
+선    연준법 선은 늘, 연준 선은 그날 기준 가장 최근에 읽은 성명이 말할 때만, 10-K 선(고객 · 영향받는 지표)은 그날 기준 최근 10-K 것만(지표 선은 인용이
+      정말 그 지표에 영향받는다고 말한다고 AI가 판정한 것만), 이야기 선은 줄의 제목이 그 지표 · 연준을 직접 말한다고 AI가 고른 것과 제목에 이름이 나온 회사,
       기사 · 사건 목록의 선은 남되 1년에 걸쳐 흐려진다
 점수  (연결 + 움직임 + 최근성) ÷ 3. 셋 다 0~1이고 세면 나오는 숫자다(AI가 매기지 않는다)
       이야기의 움직임은 크기(그날 건수 ÷ 생기기 전의 평소)를 BIG_STORY로 나눈 것
 """
 
-import re
 from datetime import date, timedelta
 
 from onto import flow, story
@@ -32,31 +32,6 @@ FILING_DAYS = 90  # 회사 공시 속보(8-K)가 남는 기간
 FILING_ITEMS = {"2.02": "실적 발표", "2.01": "인수 · 매각", "1.01": "중요 계약", "5.02": "임원 교체"}
 FILING_SKIP = {"5.07", "9.01"}
 _EVER = date(1900, 1, 1)
-# 10-K 선(지표 → 회사)은 인용에 그 지표를 가리키는 낱말이 있을 때만 긋는다(AI가 고른 인용을 코드가 한 번 더 거른다).
-# 목록에 없는 지표는 거르지 않는다
-EXPOSURE_WORDS = {
-    sid: re.compile(p, re.IGNORECASE)
-    for sid, p in {
-        "dollar": r"dollar|currenc|exchange rate",
-        "cpi": r"inflation|consumer price|\bcpi\b",
-        "cpi_energy": r"energy|fuel|\boil\b|natural gas|electricit",
-        "brent": r"\boil\b|crude|fuel|energy|petroleum",
-        "policy": r"interest rate|federal reserve|monetary polic|federal funds",
-        "y2": r"interest rate|treasury|yield",
-        "y10": r"interest rate|treasury|yield",
-        "unrate": r"unemploy|labor market|employment",
-    }.items()
-}
-# 이야기의 낱말이 이 낱말과 같으면 그 점으로 선을 긋는다(AI 없이). jobs · rates · energy처럼 혼자서는 흔한 낱말은 넣지 않는다
-STORY_WORDS = {
-    "series:cpi": {"cpi", "us cpi", "core cpi", "inflation", "consumer prices"},
-    "series:brent": {"brent", "brent crude", "oil prices", "oil price", "crude oil"},
-    "series:y10": {"year treasury", "treasury yield", "treasury yields"},
-    "fed": {"fed", "federal reserve", "fomc", "fed hikes", "fed cuts", "rate hike", "rate cut"},
-    "series:unrate": {"jobs report", "payrolls", "unemployment", "jobless claims"},
-    "series:dollar": {"dollar index", "dxy"},
-    "series:btc": {"bitcoin", "crypto", "cryptocurrency", "btc"},
-}
 
 
 def _value(points: list, d: date):
@@ -100,7 +75,7 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
     top: now이면서 이어진 일간 지표의 7일 움직임이 MOVED 이상.
     지표의 week: 일간 지표의 지난 WEEK일 {move(0~1), change, pct}, 월간 지표는 None.
     kind: fed(성명: AI가 뽑은 원인 · 결정 문장 · 지표 이름이 나온 문장) · law(연준법 2A조의 목표) · article(기사 · 사건 목록) · customer · exposure(10-K) · filing(이 회사의 공시)
-          · story(이야기의 낱말이 지표 이름이거나 이야기에 붙은 회사가 그래프의 회사. "match"에 그 낱말 · 티커).
+          · story(줄의 제목이 지표 · 연준을 직접 말한다고 AI가 고른 것(인용 = 그 제목, 가장 최근 줄의 것), 또는 이야기에 붙은 회사("match"에 티커)).
     수량 · 금액 · 계좌는 나가지 않는다(계획은 '계획 있는 종목' 표시만)."""
     today = today or date.today()
     asof = min(asof or today, today)
@@ -216,26 +191,32 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
         if ref not in tied and nodes[ref]["date"] <= asof - timedelta(days=LOOSE_DAYS):
             del nodes[ref]
 
-    # 선: 이야기. 낱말이 지표의 이름이거나, 제목에 이름이 나온 회사일 때만. 인용문은 그 낱말이 든 제목(없으면 마지막 줄).
+    # 선: 이야기. 줄의 제목이 지표 · 연준을 직접 말한다고 AI가 고른 것(tied, 인용 = 그 제목, 가장 최근 줄의 것)과 제목에 이름이 나온 회사.
     # 그래프에 없는 회사(공시를 받지 않은 상장사)는 그 이야기가 살아 있는 동안만 작은 점(listed)으로 선다
     for s in stories:
         ref = f"story:{s['id']}"
-        ends = [(to, sorted(words & set(s["terms"]))) for to, words in STORY_WORDS.items()]
+        said: dict[str, tuple] = {}  # 점 → (날, 제목, 매체, 주소)
+        for x in s["lines"]:
+            heads = [(x["headline"], x["source"], x["url"])] + [
+                (m["headline"], m["source"], m["url"]) for m in x["more"] or []
+            ]
+            for to, i in (x["tied"] or {}).items():
+                if isinstance(i, int) and 0 <= i < len(heads):
+                    said[to] = (x["day"], *heads[i])
+        for to, (day, headline, source, url) in said.items():
+            if end(to):
+                link(ref, to, "story", 1, 1, day, headline, True, source, url)
         for cik, ticker in zip(s["ciks"], s["tickers"], strict=True):
             to = f"company:{cik}" if f"company:{cik}" in nodes else f"listed:{cik}"
             nodes.setdefault(to, {"type": "listed", "label": ticker})
-            ends.append((to, [ticker]))
-        for to, match in ends:
-            if not match or not end(to):
-                continue
-            said = match if to in STORY_WORDS else [nodes[to].get("name", s["lead"]).split()[0].lower()]
-            x = ([x for x in s["lines"] if any(w in x["headline"].lower() for w in said)] or s["lines"])[-1]
-            link(ref, to, "story", 1, 1, x["day"], x["headline"], True, x["source"], x["url"], match=match[0])
+            first = nodes[to].get("name", s["lead"]).split()[0].lower()
+            x = ([x for x in s["lines"] if first in x["headline"].lower()] or s["lines"])[-1]
+            link(ref, to, "story", 1, 1, x["day"], x["headline"], True, x["source"], x["url"], match=ticker)
         # 지금 이야기: 지난 7일 안에 새 소식이 붙었거나 낱말이 평소의 LOUD배 이상. 조용해진 이야기는 30일 동안 남아도 화면이 접는다
         nodes[ref]["now"] = s["hot"] > asof - timedelta(days=WEEK) or s["peak"] >= LOUD
         # 움직인 이야기: 지난 7일 제목이 있고(peak > 0), 이어진 일간 지표 중 7일 움직임이 가장 큰 것(원인이라고 잇지 않는다)
-        moved = max(((nodes[to]["week"]["move"], to) for to, match in ends
-                     if match and to.startswith("series:") and to in nodes and nodes[to].get("week")), default=(0.0, None))  # fmt: skip
+        moved = max(((nodes[to]["week"]["move"], to) for to in said
+                     if to.startswith("series:") and to in nodes and nodes[to].get("week")), default=(0.0, None))  # fmt: skip
         nodes[ref]["moved"], nodes[ref]["moved_by"] = moved if s["peak"] > 0 else (0.0, None)
         nodes[ref]["top"] = nodes[ref]["now"] and s["peak"] > 0 and moved[0] >= MOVED
 
@@ -249,9 +230,8 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
         ).fetchall()
         if table == "exposure":
             for r in rows:
-                word = EXPOSURE_WORDS.get(r["series_id"])
-                if word and not word.search(r["quote"]):
-                    continue  # 인용에 그 지표 낱말이 없으면 숨긴다(DB 줄은 그대로)
+                if r["verdict"] is not True:
+                    continue  # 판정 전이거나 그 지표 이야기가 아니라고 판정된 인용은 숨긴다(DB 줄은 그대로)
                 link(end("series:" + r["series_id"]), end(f"company:{r['cik']}"), "exposure", r["strength"],
                      r["strength"], r["filed"], r["quote"], True, "10-K",
                      archive_url(r["cik"], r["accession"], r["document"]))  # fmt: skip

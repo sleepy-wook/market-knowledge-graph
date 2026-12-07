@@ -66,6 +66,19 @@ SERIES = {
     "btc": ("CBBTCUSD", "비트코인", "달러", "Coinbase", None, False),
 }
 YOY = {k for k, v in SERIES.items() if v[5]}
+# 지표가 무엇인지(영어). AI가 기사 제목 · 10-K 인용이 이 지표를 직접 말하는지 판정할 때 쓴다(2026-12-07).
+# 아래 ITEMS는 연준 문서가 다루는 넓은 주제라(energy prices) 지표 하나를 가리키기엔 넓다
+MEANING = {
+    "brent": "the price of Brent crude oil",
+    "cpi_energy": "U.S. consumer energy prices (the energy part of the consumer price index)",
+    "cpi": "U.S. consumer price inflation (the consumer price index)",
+    "policy": "U.S. interest rates set or moved by the Federal Reserve (the federal funds rate)",
+    "y2": "the 2-year U.S. Treasury yield",
+    "y10": "the 10-year U.S. Treasury yield",
+    "dollar": "the U.S. dollar's exchange value against other currencies",
+    "unrate": "the U.S. unemployment rate (the jobs report)",
+    "btc": "the price of bitcoin",
+}
 
 _RELEASE_DAY = re.compile(r"^(\d{4}-\d{2}-\d{2})\s*$", re.MULTILINE)
 _STATEMENT = re.compile(r"pressreleases/monetary(\d{8})a\.htm")

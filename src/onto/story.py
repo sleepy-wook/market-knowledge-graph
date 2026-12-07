@@ -8,14 +8,19 @@
           매체 수로는 못 거른다(michael 같은 낱말은 경제 매체의 다른 기사에도 있다). 2026-12-05에 25일치로 견줌
   거르기  묶음의 제목들이 한 사건이 아니면(play · earnings처럼 낱말만 같은 무관한 기사) 버린다. judge에게 묻는다
   이어 가기  살아 있는 이야기의 대표 낱말이 다시 튀면 AI에게 후속인지 묻고, 예면 한 줄을 붙인다. 아니오면 옛 이야기를 닫고 새 이야기를 연다.
+          다시 튀지 않아도 이야기 낱말 2개 이상이 든 제목이 MIN_N건 이상이면 같은 이야기에 새 사실이 있는지 묻고, 예면 줄을 붙인다
+          (12-04 비트코인 · 양자 이야기: 대표 낱말 encryption은 33 → 14건으로 줄었지만 bitcoin · quantum 제목이 이어졌다).
           새 묶음이 살아 있는 이야기와 낱말 조각을 공유하거나(anthropic ipo 와 anthropic · ipo) 묶음 제목의 30% 이상에 그 이야기의
           낱말이 있을 때도(전날 midterm elections 이야기와 오늘 democrats 묶음) 후속인지 묻고, 예면 그 이야기에 붙인다
   이야기  남은 묶음은 새 이야기(하루 MAX_NEW개, 제목 많은 순). 생기기 전의 평소(base)를 고정해 둔다
+  줄      하루 한 줄: 우리말 한 줄 + 대표 제목 + 서로 다른 사실을 말하는 제목 최대 MORE개(제목 · 매체 · 링크만). 줄의 제목 중
+          지표 값 · 움직임이나 연준의 결정 · 발언을 직접 말하는 것을 AI가 고른다(tied: 그래프의 이야기 → 지표 · 연준 선, 인용 = 그 제목)
   사라짐  마지막 줄이 붙은 날부터 FADE_DAYS일이 지나면 그래프에서 빠진다(DB에는 남는다). 낱말 건수로 재면 concerns처럼
           늘 흔한 낱말을 대표로 둔 이야기가 사라지지 않는다
 
-AI가 하는 일은 셋: 두 제목 묶음이 같은 이야기(의 후속)인지 예/아니오, 제목들이 한 사건인지 예/아니오, 제목들을 우리말 한 줄로 옮기기.
-무엇이 중요한지 · 크기는 건수가 정한다. 한 줄은 llm(Haiku), 예/아니오 두 가지는 judge(Sonnet)가 한다.
+AI가 하는 일: 두 제목 묶음이 같은 이야기(의 후속)인지 · 새 사실이 있는지 예/아니오, 제목들이 한 사건인지 예/아니오,
+제목들을 우리말 한 줄로 옮기고 다른 사실을 말하는 제목 고르기, 줄의 제목이 직접 말하는 지표 고르기.
+무엇이 중요한지 · 크기는 건수가 정한다. 한 줄은 llm(Haiku), 예/아니오 · 지표 고르기는 judge(Sonnet)가 한다.
 2026-12-04에 21일치로 견준 결과: 한 사건인지는 Haiku가 코어위브 · IMF를 버렸고(89/111, Sonnet 111/111),
 같은 이야기인지는 Haiku가 같은 날의 암호화 · 양자 묶음과 중간선거 묶음을 갈랐다(0.2, Sonnet 0.85 이상).
 read(day) -> [(매체, 제목, 주소)], llm(prompt) · judge(prompt) -> str (테스트는 가짜를 넘긴다).
@@ -29,6 +34,9 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 
 import requests
+from psycopg.types.json import Jsonb
+
+from onto.flow import MEANING
 
 START = date(2026, 9, 1)
 SOURCE, SOURCE_URL = "GDELT", "https://www.gdeltproject.org/"
@@ -49,6 +57,13 @@ KEEP, FADE_DAYS = 1.5, 30  # 다시 튀었다고 보려면 고정된 평소의 �
 NOT_COMPANY = {"nasdaq", "nyse", "news"}  # 상장사 이름이지만 제목에서는 거의 다른 뜻으로 쓰인다("NASDAQ:CRWV", "news")
 WITH = 0.5  # 이야기의 그날 제목 가운데 이만큼에 이름이 나온 상장사도 그 이야기의 회사다(늘 기사가 많아 이름 자체는 튀지 않는 큰 회사: nvidia)
 LOWER = 0.2  # 제목에서 소문자로 이만큼 쓰이는 낱말은 회사 이름으로 보지 않는다(apple · target 같은 보통 낱말)
+CANDIDATES, MORE = 12, 2  # 한 줄을 쓸 때 AI에게 보이는 제목 수, 대표 말고 더 고르는 제목 수
+RECHECK_DAYS = 14  # 한 번 다시 보기(recheck)가 거슬러 보는 날
+# 줄의 제목이 직접 말하는지 AI가 고르는 그래프의 점: 지표 전부와 연준(점 하나)
+TIES = {
+    **{"series:" + k: v for k, v in MEANING.items()},
+    "fed": "the Federal Reserve: its rate decision, statement, or officials' remarks on monetary policy",
+}
 
 
 def _set(words: str) -> frozenset:
@@ -108,14 +123,47 @@ Reply with JSON only, no other text:
 p is your probability, from 0 to 1, that they are one story.
 """
 
-LINE_PROMPT = """Below are news headlines from {day} about one news story.
+# 다시 튀지 않은 날: 같은 이야기라도 어제 기사를 되풀이하는 날에는 줄을 붙이지 않는다
+NEW_PROMPT = """Group A is how a news story was reported up to {da}. Group B is headlines from {db} that share its words.
+Is Group B the SAME ongoing story as Group A (the same company or subject AND the same affair)?
+And does Group B report a NEW fact that Group A does not (a new event, decision, figure or reaction), rather than repeating it?
+
+Group A:
+{a}
+
+Group B:
+{b}
+
+Reply with JSON only, no other text:
+{{"same": true | false, "new": true | false, "p": number}}
+p is your probability, from 0 to 1, that B is the same story as A.
+"""
+
+# 12-03 비트코인 이야기는 대표 제목 하나만 남아 같은 날의 NSA 경고 · 빅테크 촉구 기사가 빠졌다 → 다른 사실을 말하는 제목을 더 고른다
+LINE_PROMPT = """Below are numbered news headlines from {day} about one news story.
 Write one plain Korean line of at most 40 characters saying what happened.
 Use only what the headlines say. No opinion, no cause the headlines do not state.
+Then pick up to {more} other headlines (by number, never 1) that each state a different fact from headline 1 and from each other.
+Pick none if they repeat headline 1.
 
 {titles}
 
 Reply with JSON only, no other text:
-{{"title": str}}
+{{"title": str, "more": [number]}}
+"""
+
+TIE_PROMPT = """Below are numbered news headlines from {day}, and a list of items.
+For each item that a headline itself reports on (the item's level or move, or for the Federal Reserve its decision or remarks),
+give the item id and the number of the headline that states it most directly.
+Leave out an item that a headline only relates to, may affect, or mentions in passing. Most headlines report on none.
+
+Items (use these ids only, never invent one):
+{targets}
+Headlines:
+{titles}
+
+Reply with JSON only, no other text:
+{{"ties": [{{"id": str, "headline": number}}]}}
 """
 
 
@@ -283,12 +331,24 @@ def _ask(llm, prompt: str) -> dict:
         return last(llm(prompt))
 
 
+def _p(answer: dict) -> float:
+    p = answer.get("p")
+    return min(1.0, max(0.0, float(p))) if isinstance(p, (int, float)) else 0.0
+
+
 def _same(llm, was: date, when: date, a: list[str], b: list[str]) -> tuple[bool, float]:
     answer = _ask(
         llm, SAME_PROMPT.format(da=was, db=when, a="\n".join("- " + t for t in a), b="\n".join("- " + t for t in b))
     )
-    p = answer.get("p")
-    return answer.get("same") is True, min(1.0, max(0.0, float(p))) if isinstance(p, (int, float)) else 0.0
+    return answer.get("same") is True, _p(answer)
+
+
+def _new(llm, was: date, when: date, a: list[str], b: list[str]) -> tuple[bool, float]:
+    """같은 이야기이고 새 사실이 있는가(둘 다 예일 때만 True)."""
+    answer = _ask(
+        llm, NEW_PROMPT.format(da=was, db=when, a="\n".join("- " + t for t in a), b="\n".join("- " + t for t in b))
+    )
+    return answer.get("same") is True and answer.get("new") is True, _p(answer)
 
 
 def _one(judge, when: date, terms: list[str], heads: list[str]) -> bool:
@@ -296,9 +356,82 @@ def _one(judge, when: date, terms: list[str], heads: list[str]) -> bool:
     return _ask(judge, prompt).get("one") is True
 
 
-def _line(llm, when: date, heads: list[tuple[str, str, str]]) -> str | None:
-    answer = _ask(llm, LINE_PROMPT.format(day=when, titles="\n".join("- " + t for _, t, _ in heads)))
-    return " ".join(str(answer.get("title") or "").split())[:60] or None
+def _numbered(heads: list[tuple[str, str, str]]) -> str:
+    return "\n".join(f"{i}. {t}" for i, (_, t, _) in enumerate(heads, 1))
+
+
+def _index(x, lo: int, hi: int) -> int | None:
+    """AI가 고른 번호(1부터)가 lo~hi 안의 정수면 0부터의 번호로. 아니면 None(범위 밖 번호는 버린다)."""
+    return x - 1 if isinstance(x, int) and not isinstance(x, bool) and lo <= x <= hi else None
+
+
+def _line(llm, when: date, heads: list[tuple[str, str, str]]) -> tuple[str | None, list[int]]:
+    """(우리말 한 줄, 더 고른 제목의 번호(0부터, 대표 0은 빼고 최대 MORE개))."""
+    answer = _ask(llm, LINE_PROMPT.format(day=when, more=MORE, titles=_numbered(heads)))
+    picked = answer.get("more") if isinstance(answer.get("more"), list) else []
+    more = [i for i in dict.fromkeys(_index(x, 2, len(heads)) for x in picked) if i is not None][:MORE]
+    return " ".join(str(answer.get("title") or "").split())[:60] or None, more
+
+
+def _ties(judge, when: date, heads: list[tuple[str, str, str]]) -> dict | None:
+    """heads(대표 + 더 고른 제목) 중 지표 · 연준(TIES)을 직접 말하는 제목: {점 id: 제목 번호(0부터)}.
+    답이 깨지면 None(판정 전으로 남아 다시 보기가 채운다. 틀린 선보다 없는 선)."""
+    try:
+        answer = _ask(
+            judge,
+            TIE_PROMPT.format(
+                day=when, targets="".join(f"- {k}: {v}\n" for k, v in TIES.items()), titles=_numbered(heads)
+            ),
+        )
+    except ValueError:
+        return None
+    if not isinstance(answer.get("ties"), list):
+        return None
+    tied: dict[str, int] = {}
+    for t in answer["ties"]:
+        i = _index(t.get("headline"), 1, len(heads)) if isinstance(t, dict) else None
+        if i is not None and t.get("id") in TIES:
+            tied.setdefault(t["id"], i)
+    return tied
+
+
+def _mine(day: dict, terms: list[str]) -> set[int]:
+    """이야기 낱말이 2개 이상 든 그날 제목. 두 낱말 묶음은 그 안의 낱말과 합쳐 하나로 센다(quantum computing은 하나).
+    낱말은 제목 글에서 다시 찾는다: count()는 붙임표 낱말을 한 낱말로 세서 NSA 기사의 'quantum-safe'에서 quantum을 못 본다."""
+    pairs, singles, out = [t for t in terms if " " in t], {t for t in terms if " " not in t}, set()
+    for i in set().union(*(day["at"].get(t, set()) for t in terms)):
+        text = " " + " ".join(re.findall(r"[a-z]+", day["titles"][i][1].lower())) + " "
+        hit = [p for p in pairs if f" {p} " in text]
+        rest = {w for w in singles if f" {w} " in text} - set(" ".join(hit).split())
+        if len(hit) + len(rest) >= 2:
+            out.add(i)
+    return out
+
+
+def _write_line(conn, day: dict, when: date, story_id: int, lead: str, terms: list[str], where: set[int], p, llm,
+                judge, names: dict | None) -> int:  # fmt: skip
+    """이야기에 그날 한 줄을 적는다: 우리말 한 줄 · 대표 제목 · 더 고른 제목(more) · 지표 판정(tied). 이름이 나온 회사도 붙인다.
+    n은 그날 대표 낱말 건수. 한 줄을 받지 못하면 적지 않고 0."""
+    top = _headlines(day, terms, where, CANDIDATES)
+    title, more = _line(llm, when, top)
+    if not title:
+        return 0
+    chosen = [top[0]] + [top[i] for i in more]
+    tied = _ties(judge, when, chosen)
+    domain, head, url = top[0]
+    conn.execute(
+        "INSERT INTO story_line (story_id, day, title, headline, source, url, n, p, extracted_by, more, tied) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (story_id, when, title, head, domain, url, len(day["at"].get(lead, ())), p, getattr(llm, "model", None),
+         Jsonb([{"headline": h, "source": d, "url": u} for d, h, u in chosen[1:]]),
+         None if tied is None else Jsonb(tied)),
+    )  # fmt: skip
+    for cik, ticker in companies(day, names, terms, where):  # 이어진 날의 제목에 새로 이름이 나온 회사도 붙인다
+        conn.execute(
+            "UPDATE story SET ciks = ciks || %s::bigint, tickers = tickers || %s::text WHERE id = %s AND NOT (%s = ANY(ciks))",
+            (cik, ticker, story_id, cik),
+        )
+    return 1
 
 
 def alive(conn, asof: date) -> list[dict]:
@@ -343,9 +476,65 @@ def retag(conn, read, names: dict, since: date) -> int:
     return added
 
 
+def recheck(conn, read, llm, judge, today: date, days: int = RECHECK_DAYS, names: dict | None = None) -> dict:
+    """한 번 다시 보기(2026-12-07 규칙이 생기기 전의 날들): 지난 days일 동안 살아 있던 이야기를 새 규칙으로 다시 본다. 크론이 아니다.
+    줄이 있는 날: 비어 있는 '더 고른 제목'(more) · '지표 판정'(tied)만 채운다(있던 내용은 바꾸지 않는다).
+    줄이 없는 날: 이야기 낱말 2개 이상이 든 제목이 MIN_N건 이상이면 새 사실이 있는지 묻고, 예면 줄을 붙인다.
+    새 이야기는 열지 않는다. 두 번 돌려도 줄이 늘지 않는다.
+    돌려주는 값: {"days"(제목을 읽은 날), "lines"(붙인 줄), "more" · "tied"(채운 줄), "asked"(새 사실이 있는지 물은 횟수)}."""
+    n = dict.fromkeys(("days", "lines", "more", "tied", "asked"), 0)
+    for when in [today - timedelta(days=i) for i in range(days, 0, -1)]:
+        living = alive(conn, when)
+        if not living or not (rows := read(when)):
+            continue
+        day = count(rows)
+        n["days"] += 1
+        for s in living:
+            line = conn.execute(
+                "SELECT headline, source, url, more, tied FROM story_line WHERE story_id = %s AND day = %s",
+                (s["id"], when),
+            ).fetchone()
+            if line is None:
+                mine = _mine(day, s["terms"])
+                if len(mine) < MIN_N:
+                    continue
+                old = conn.execute(
+                    "SELECT day, headline FROM story_line WHERE story_id = %s AND day < %s ORDER BY day DESC LIMIT 3",
+                    (s["id"], when),
+                ).fetchall()
+                yes, p = _new(judge, old[0]["day"], when, [r["headline"] for r in old],
+                              [t for _, t, _ in _headlines(day, s["terms"], mine, 3)])  # fmt: skip
+                n["asked"] += 1
+                if yes:
+                    n["lines"] += _write_line(
+                        conn, day, when, s["id"], s["lead"], s["terms"], mine, p, llm, judge, names
+                    )
+                continue
+            first = (line["source"], line["headline"], line["url"])
+            more = line["more"]
+            if more is None:  # 후보: 적어 둔 대표 제목 + 그날 이야기 제목(대표 낱말이나 낱말 2개 이상이 든 것)
+                where = day["at"].get(s["lead"], set()) | _mine(day, s["terms"])
+                top = [first] + [h for h in _headlines(day, s["terms"], where, CANDIDATES) if h[1] != first[1]]
+                picked = _line(llm, when, top[:CANDIDATES])[1]
+                more = [{"headline": top[i][1], "source": top[i][0], "url": top[i][2]} for i in picked]
+                n["more"] += conn.execute(
+                    "UPDATE story_line SET more = %s WHERE story_id = %s AND day = %s AND more IS NULL",
+                    (Jsonb(more), s["id"], when),
+                ).rowcount
+            if line["tied"] is None:
+                tied = _ties(judge, when, [first] + [(m["source"], m["headline"], m["url"]) for m in more])
+                if tied is not None:
+                    n["tied"] += conn.execute(
+                        "UPDATE story_line SET tied = %s WHERE story_id = %s AND day = %s AND tied IS NULL",
+                        (Jsonb(tied), s["id"], when),
+                    ).rowcount
+        conn.commit()
+    return n
+
+
 def _one_day(conn, when: date, rows: list, llm, judge, names: dict | None, n: dict) -> None:
     """하루치: 낱말 건수를 적고, 살아 있는 이야기를 잇고, 새 이야기를 연다."""
-    day, by = count(rows), getattr(llm, "model", None)
+    day = count(rows)
     at = day["at"]
     before = [
         r["day"]
@@ -365,28 +554,10 @@ def _one_day(conn, when: date, rows: list, llm, judge, names: dict | None, n: di
         return [t for _, t, _ in _headlines(day, terms, where, 3)]
 
     def add_line(story_id: int, lead: str, terms: list[str], where: set[int], p: float | None) -> int:
-        top = _headlines(day, terms, where)
-        title = _line(llm, when, top)
-        if not title:
-            return 0
-        domain, head, url = top[0]
-        conn.execute(
-            "INSERT INTO story_line (story_id, day, title, headline, source, url, n, p, extracted_by) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-            (story_id, when, title, head, domain, url, len(at[lead]), p, by),
-        )
-        for cik, ticker in who(terms, where):  # 이어진 날의 제목에 새로 이름이 나온 회사도 붙인다
-            conn.execute(
-                "UPDATE story SET ciks = ciks || %s::bigint, tickers = tickers || %s::text WHERE id = %s AND NOT (%s = ANY(ciks))",
-                (cik, ticker, story_id, cik),
-            )
-        return 1
-
-    def who(terms: list[str], where: set[int]) -> list[tuple[int, str]]:
-        return companies(day, names, terms, where)
+        return _write_line(conn, day, when, story_id, lead, terms, where, p, llm, judge, names)
 
     def open_story(lead: str, terms: list[str], where: set[int], normal: int) -> int:
-        tied = who(terms, where)
+        tied = companies(day, names, terms, where)
         row = conn.execute(
             "INSERT INTO story (lead, terms, opened, base, ciks, tickers) VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
             (lead, terms, when, normal, [cik for cik, _ in tied], [t for _, t in tied]),
@@ -396,7 +567,7 @@ def _one_day(conn, when: date, rows: list, llm, judge, names: dict | None, n: di
         conn.execute("DELETE FROM story WHERE id = %s", (row["id"],))  # 한 줄을 받지 못한 이야기는 만들지 않는다
         return 0
 
-    # 이어 가기: 살아 있는 이야기의 대표 낱말이 다시 튄 날에만 AI에게 묻는다
+    # 이어 가기: 살아 있는 이야기의 대표 낱말이 다시 튄 날, 또는 이야기 낱말 2개 이상이 든 제목이 MIN_N건 이상인 날에만 AI에게 묻는다
     held: set[str] = set()  # 살아 있는 이야기가 쥐고 있는 낱말(이 낱말로는 새 이야기를 열지 않는다)
     living, asked = [], 0  # 오늘도 살아 있는 이야기(닫힌 것 제외), 같은지 물은 횟수
 
@@ -430,6 +601,12 @@ def _one_day(conn, when: date, rows: list, llm, judge, names: dict | None, n: di
                 n["stories"] += open_story(lead, terms, at[lead], s["base"])
                 held |= set(s["terms"]) | set(terms)
                 continue
+        elif asked < MAX_ASK and len(mine := _mine(day, s["terms"])) >= MIN_N:
+            was, old = last_of(s["id"])
+            yes, p = _new(judge, was, when, old, heads(s["terms"], mine))
+            asked += 1
+            if yes:
+                n["lines"] += add_line(s["id"], lead, s["terms"], mine, p)
         held |= set(s["terms"])
         living.append(s)
 
@@ -509,7 +686,8 @@ def read(conn, asof: date) -> list[dict]:
     """asof에 살아 있는 이야기들(그래프의 점이 된다). 모든 값은 그날까지 적힌 것만으로 계산한다.
     [{"id", "lead", "terms", "opened", "hot", "base", "n"(마지막으로 센 날의 건수), "size"(n ÷ (base + 1)),
       "peak"(지난 PEAK_DAYS일 중 가장 많이 센 날 ÷ (base + 1). 화면이 이야기를 줄 세우는 값),
-      "tickers" · "ciks"(묶인 낱말 중 상장사), "spark": [[날, 건수]], "lines": [{"day", "title", "headline", "source", "url", "n", "p"}]}]"""
+      "tickers" · "ciks"(묶인 낱말 중 상장사), "spark": [[날, 건수]],
+      "lines": [{"day", "title", "headline", "source", "url", "n", "p", "more"(더 고른 제목들 또는 None), "tied"({점 id: 제목 번호} 또는 None)}]}]"""
     last = conn.execute("SELECT max(day) AS d FROM term_day WHERE day <= %s", (asof,)).fetchone()["d"]
     out = []
     for s in alive(conn, asof):
@@ -520,7 +698,8 @@ def read(conn, asof: date) -> list[dict]:
         now = next((r["n"] for r in spark if r["day"] == last), 0)
         top = max((r["n"] for r in spark if r["day"] > asof - timedelta(days=PEAK_DAYS)), default=0)
         lines = conn.execute(
-            "SELECT day, title, headline, source, url, n, p FROM story_line WHERE story_id = %s AND day <= %s ORDER BY day",
+            "SELECT day, title, headline, source, url, n, p, more, tied FROM story_line "
+            "WHERE story_id = %s AND day <= %s ORDER BY day",
             (s["id"], asof),
         ).fetchall()
         out.append({"id": s["id"], "lead": s["lead"], "terms": s["terms"], "opened": s["opened"], "hot": s["hot"],

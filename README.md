@@ -40,7 +40,7 @@ Everything is public data. No scraping of news sites, and no article text is sto
 | [Federal Reserve](https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm) | FOMC calendar, the text of each statement, and the minutes (released about three weeks after the meeting) | Daily | Nothing |
 | [Wikipedia Current events](https://en.wikipedia.org/wiki/Portal:Current_events) | One page of wikitext per day | Daily, one request every 6 seconds | A descriptive User-Agent |
 | [GDELT](https://www.gdeltproject.org/) | The article list files (outlet, headline, URL; no article text), one per minute | Daily, for the day before | A descriptive User-Agent |
-| Anthropic API | Claude Haiku reads statements, minutes, 10-K excerpts and event lists, and translates a headline. Claude Sonnet answers yes/no questions about headlines and writes the daily answers | Only for text that has not been read yet | An API key |
+| Anthropic API | Claude Haiku reads statements, minutes, 10-K excerpts and event lists, and translates a headline. Claude Sonnet answers yes/no questions about headlines and 10-K quotes, picks the indicator a headline reports on, and writes the daily answers | Only for text that has not been read yet | An API key |
 
 Two sources were dropped because they refuse automated requests (BLS returns 403, GDELT's search API returns 429 on the first call). I did not work around either. GDELT's published list files are a different door and are read as offered.
 
@@ -52,9 +52,11 @@ From Wikipedia, the model may pick at most 3 lines a week, only from four catego
 
 Wikipedia misses most company news, so a second path counts words. Each day the English headlines of 38 business and news outlets are split into words and word pairs, and a word that appears at least 10 times and 2.5 times its busiest day of the previous nine becomes a candidate. Words that share headlines are grouped, and a group whose headlines come mostly from general news outlets is dropped. No list of topics or companies is involved.
 
-The model is asked three yes/no questions (do these headlines describe one event, is this the same story as one already alive, does today's spike continue it) and translates one headline into Korean. It does not choose what matters: a story exists because of a count, and its size is today's count divided by the count before it appeared. A story stays for 30 days after its last line.
+The model is asked yes/no questions (do these headlines describe one event, is this the same story as one already alive, does today's spike continue it) and writes one Korean line per day. A story also goes on without a new spike: on a day when at least 10 headlines carry two or more of its words, the model is asked whether they report a new fact in the same story. It does not choose what matters: a story exists because of a count, and its size is today's count divided by the count before it appeared. A story stays for 30 days after its last line.
 
-A story is linked without any model. If one of its words is on a short fixed list for an indicator (`brent crude` for Brent, `jobs report` for unemployment), a line goes to that indicator. If a headline names a listed company, a line goes to that company, which is drawn as a small dot when its filings have not been loaded. Each line carries the headline and its URL. Stored rows are counts, headlines and links.
+Each day's line keeps the main headline and up to two more that the model picks by number because they state a different fact (on 3 December the bitcoin crash and the NSA's quantum-encryption warning were the same story). Only headline, outlet and URL are kept.
+
+A story is linked to an indicator or the Fed only when the model, shown that day's headlines and a list of ids, says one of the headlines itself reports on it ("Bitcoin falls below $80,000" reports the price of bitcoin). The line carries that headline. A story that merely mentions crypto gets no line. If a headline names a listed company, a line goes to that company by name match, without the model; the company is drawn as a small dot when its filings have not been loaded. Stored rows are counts, headlines and links.
 
 ## Table design
 
@@ -185,7 +187,7 @@ The full definition is one file, [`sql/schema.sql`](sql/schema.sql). It is appli
 `graph.read(conn, asof)` returns nodes, links and scores using only rows known on that date. The site's date slider calls it week by week.
 
 - A link from a Fed statement is alive only while the most recent statement still says it. If June's statement ties inflation to energy prices and September's does not, the line is gone from September on.
-- 10-K links come from the latest 10-K filed by that date.
+- 10-K links come from the latest 10-K filed by that date, and only from quotes that a second call judged to say the company is affected by that indicator. The reader looks for broad factors ("energy or oil prices"), so a sentence about electricity costs could land on Brent crude; that check hides it.
 - Event links fade over a year, but a news event leaves the map after 120 days even with links. An event with no link disappears after 30 days, an 8-K after 90.
 - The news column puts this week's FOMC decision on top (from the Fed calendar, within 7 days). Stories follow: first those tied to a daily indicator that moved more than 1.5 times its usual 7-day move (the bitcoin story on the day bitcoin fell 27% in a week), shown next to that move without saying one caused the other, then the rest by their biggest day in the last week. Only stories with a new headline in the last 7 days, or whose word ran at least 3 times its usual count on some day that week, are listed; the quiet ones are folded behind one line that shows, when opened, how many days ago each last had news. A story's title is its latest headline, and it shows how many days it has been running. Wikipedia events stay visible only if they gained a link in the last 30 days; the rest are folded.
 - Node size is a score: (link weight + how far the indicator moved against its usual 91-day move + days since the last new fact) / 3. It is arithmetic over stored rows. The model only picks a strength of 1, 2 or 3 for each link, with the quote as its evidence.
@@ -297,6 +299,7 @@ The tests need Postgres and nothing else. Network responses are recorded files u
 - "A source said A led to B" is not "A caused B". The graph records statements. The Fed can be wrong, and a 10-K risk section lists things that may never happen.
 - Event selection leans toward whatever dominates the Wikipedia page that week. In 2026 that has been the Iran war and oil.
 - Company tags on stories come from matching words against SEC company names, and some are wrong (a Verizon story tagged with AT&T).
+- Which indicator a headline reports on, and whether a 10-K sentence is about an indicator, are model judgments. A wrong yes draws a wrong line. An answer that cannot be read draws none.
 - Customer extraction reads only the passages of a 10-K around phrases like "accounted for" and "10% of total revenues". A customer named elsewhere is missed.
 - Site text, code comments and commit messages are in Korean. Prompts are in English.
 

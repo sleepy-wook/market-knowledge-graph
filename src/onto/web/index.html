@@ -274,11 +274,11 @@ function linkItem(l, me) {
   const how = l.kind === "customer" ? `${l.fiscal_year} 회계연도 매출 비중, 공시 표현 "${l.share || "큰 고객"}"`
     : l.kind === "filing" ? "이 회사가 낸 공시"
     : l.kind === "law" ? "연준법이 연준에 맡긴 목표"
-    : l.kind === "story" ? (/^(company|listed):/.test(l.to) ? `제목에 이 회사 이름이 나온 이야기 (${l.match})` : `이야기의 낱말 "${l.match}"가 이 지표를 가리킵니다`)
+    : l.kind === "story" ? (/^(company|listed):/.test(l.to) ? `제목에 이 회사 이름이 나온 이야기 (${l.match})` : `이 제목이 ${l.to === "fed" ? "연준의 결정이나 발언" : "이 지표의 값이나 움직임"}을 직접 말한다고 AI가 골랐습니다`)
     : (l.kind === "exposure" ? EXPOSED : STRENGTH)[l.strength] + ` (세기 ${l.strength})`;
   li.append(el("span", "meta", `${sayer(l)}, ${l.stated}: ${how}`));
   if (l.quote) li.append(el("blockquote", "", l.quote));
-  if (l.kind === "story") li.append(el("span", "meta", "기사 제목 그대로입니다. 낱말이 같아서 이은 선이고, AI가 판단한 것이 아닙니다."));
+  if (l.kind === "story") li.append(el("span", "meta", /^(company|listed):/.test(l.to) ? "기사 제목 그대로입니다. 회사 이름이 같아서 이은 선이고, AI가 판단한 것이 아닙니다." : "기사 제목 그대로입니다."));
   else if (l.kind !== "filing") li.append(el("span", "meta", l.verified ? "인용문이 원문에 그대로 있는 것을 확인했습니다." : "손으로 넣은 연결입니다. 원문과 대조하지 않았습니다."));
   li.append(source(l.url, (l.kind === "fed" ? "연준" : l.source) + " 원문 보기"));
   return li;
@@ -312,10 +312,11 @@ function show(id) {
     body.push(section(`날짜별 줄 ${n.lines.length}개`, [...n.lines].reverse().map((x) => {
       const li = el("li");
       li.append(el("span", "meta", `${x.day}, 그날 제목 ${x.n}건`), el("span", "", x.title), el("span", "meta", x.headline), source(x.url, x.source + " 기사 보기"));
+      for (const m of x.more || []) li.append(el("span", "meta", m.headline), source(m.url, m.source + " 기사 보기"));
       return li;
     }), ""));
     const p = el("p", "sub");
-    p.append("경제 매체 기사 제목을 세어 평소보다 튄 낱말을 묶은 것입니다. 줄마다 제목은 AI가 우리말로 옮겼고, 크기는 건수로만 정합니다. 제목 자료: ", source(n.url, "GDELT 프로젝트"));
+    p.append("경제 매체 기사 제목을 세어 평소보다 튄 낱말을 묶은 것입니다. 줄마다 제목은 AI가 우리말로 옮겼고, 다른 사실을 말하는 기사 제목(최대 2개)도 AI가 더 골랐습니다. 크기는 건수로만 정합니다. 제목 자료: ", source(n.url, "GDELT 프로젝트"));
     body.push(p);
   } else if (n.type === "listed") {
     body.push(el("p", "sub", "기사 제목에 이름이 나온 상장사입니다. SEC 회사 목록의 이름과 낱말이 같아서 붙였고, 이 회사의 공시는 받지 않았습니다. 이야기가 사라지면 이 점도 사라집니다."));

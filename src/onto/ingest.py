@@ -5,7 +5,8 @@ import re
 from collections import Counter
 from datetime import date, timedelta
 
-from onto.extract import EXPOSURE_TARGETS, extract_customers, extract_exposures, html_to_text
+from onto.extract import EXPOSURE_TARGETS, check_exposure, extract_customers, extract_exposures, html_to_text
+from onto.flow import MEANING
 from onto.parse import parse_form4, parse_submissions
 from onto.sec import TICKERS_URL, submissions_url
 
@@ -160,6 +161,22 @@ def add_company(conn, ticker: str, fetch, llm, since: date) -> dict:
 
     conn.commit()
     return {"inserted": n, "rejected": rejected}
+
+
+def judge_exposures(conn, llm) -> int:
+    """판정 전(verdict NULL)인 10-K 인용마다 그 지표에 회사가 영향받는다고 말하는지 AI에게 묻고 적는다(그래프는 예인 것만 긋는다).
+    답이 깨진 줄은 판정 전으로 남는다(다음에 다시 묻는다). 돌려주는 값: 판정한 줄 수."""
+    done = 0
+    for r in conn.execute("SELECT cik, series_id, accession, quote FROM exposure WHERE verdict IS NULL").fetchall():
+        verdict = check_exposure(r["quote"], MEANING[r["series_id"]], llm)
+        if verdict is not None:
+            done += _run(
+                conn,
+                "UPDATE exposure SET verdict = %s WHERE cik = %s AND series_id = %s AND accession = %s",
+                (verdict, r["cik"], r["series_id"], r["accession"]),
+            )
+    conn.commit()
+    return done
 
 
 def watch_add(conn, ticker: str, fetch, today: date, note: str | None = None) -> str:

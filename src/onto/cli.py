@@ -1,4 +1,4 @@
-"""명령줄: onto add KLAC [--since 2026-09-01] · onto watch add|remove|list(관심 종목) · onto refresh(관심 종목 전부 받기) · onto flow-sync(지표 · 연준 성명 · 주장) · onto minutes-sync(연준 의사록의 주장) ·onto news-sync(바깥 사건) · onto story-sync(이야기 노드) · onto story-retag(이야기에 회사 다시 붙이기) · onto ask(AI가 매일 묻고 답한 것) · onto sync-kis(선택 부품: KIS 자동 기록) · onto check(매일 점검)."""
+"""명령줄: onto add KLAC [--since 2026-09-01] · onto watch add|remove|list(관심 종목) · onto refresh(관심 종목 전부 받기) · onto flow-sync(지표 · 연준 성명 · 주장) · onto minutes-sync(연준 의사록의 주장) ·onto news-sync(바깥 사건) · onto story-sync(이야기 노드) · onto story-retag(이야기에 회사 다시 붙이기) · onto story-recheck(지난 14일 이야기 · 10-K 인용을 새 규칙으로 한 번 다시 보기) · onto ask(AI가 매일 묻고 답한 것) · onto sync-kis(선택 부품: KIS 자동 기록) · onto check(매일 점검)."""
 
 import argparse
 import os
@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 LLM_MODEL = "claude-haiku-5-5"
-JUDGE_MODEL = "claude-sonnet-5-5"  # 이야기의 예/아니오 판단만(story.py 머리말)
+JUDGE_MODEL = "claude-sonnet-5-5"  # 판정만: 이야기의 예/아니오 · 지표 고르기(story.py 머리말), 10-K 인용 판정
 
 
 def load_env(path: Path = Path(".env")) -> None:
@@ -114,6 +114,11 @@ def _main(argv: list[str] | None = None) -> str | None:
     )
     rt.add_argument("--since", type=date.fromisoformat, required=True, help="이 날 뒤로 줄이 붙은 날만")
     rt.add_argument("--workers", type=int, default=6, help="나란히 받는 수(기본 6)")
+    rc = sub.add_parser(
+        "story-recheck",
+        help="한 번 다시 보기: 지난 14일 이야기에 다시 안 튄 날의 줄 · 더 고른 제목 · 지표 판정을 채우고, 10-K 인용도 판정한다(AI 비용, 크론 아님)",
+    )
+    rc.add_argument("--workers", type=int, default=6, help="나란히 받는 수(기본 6)")
     sub.add_parser("check", help="매일 점검: 안 돈 · 실패한 크론, 빠진 물가 발표, 결정 아닌 FOMC, 오래된 지표(AI 없음)")
     args = ap.parse_args(argv)
 
@@ -196,6 +201,24 @@ def _main(argv: list[str] | None = None) -> str | None:
         with connect(os.environ["ONTO_DSN"]) as conn:
             added = story.retag(conn, story.Gal(args.workers), names, args.since)
         print(f"{date.today()} story-retag: 새로 붙인 회사 {added}")
+        return
+    if args.cmd == "story-recheck":
+        import json
+
+        from onto import ingest, story
+        from onto.sec import TICKERS_URL
+
+        if missing := [k for k in ("ONTO_DSN", "ANTHROPIC_API_KEY") if not os.environ.get(k)]:
+            raise SystemExit(f"{', '.join(missing)}가 없다(.env). 값은 출력하지 않는다")
+        ua = os.environ.get("SEC_USER_AGENT")
+        names = story.company_names(json.loads(SecClient(ua)(TICKERS_URL))) if ua else None
+        with connect(os.environ["ONTO_DSN"]) as conn:
+            apply_schema(conn)
+            judged = ingest.judge_exposures(conn, claude_llm(JUDGE_MODEL))
+            stats = story.recheck(
+                conn, story.Gal(args.workers), claude_llm(), claude_llm(JUDGE_MODEL), date.today(), names=names
+            )
+        print(f"{date.today()} story-recheck: {stats}, 10-K 인용 판정 {judged}")
         return
     if args.cmd == "story-sync":
         import json
@@ -281,6 +304,7 @@ def _main(argv: list[str] | None = None) -> str | None:
         with connect(os.environ["ONTO_DSN"]) as conn:
             apply_schema(conn)
             stats = ingest.refresh(conn, SecClient(os.environ["SEC_USER_AGENT"]), claude_llm(), date.today(), held)
+            stats["judged"] = ingest.judge_exposures(conn, claude_llm(JUDGE_MODEL))  # 새로 뽑은 10-K 인용(판정 전)만
         if kis_note:
             stats["notes"].append(kis_note)
         print(f"{date.today()} refresh: {stats}")

@@ -69,6 +69,30 @@ Text:
 """
 
 
+# 뽑을 때의 대상은 넓다(brent = "energy or oil prices") → ATI의 "에너지 비용(전기 · 가스)" 문장이 브렌트유 선이 됐다(12-07).
+# 그래프에 선을 긋기 전에 그 문장이 정말 그 지표(flow.MEANING)에 회사가 영향받는다고 말하는지 따로 묻는다
+CHECK_PROMPT = """Below is one sentence from a company's annual report (10-K), and a market indicator.
+Does the sentence itself say that this indicator affects the company's business, costs or results?
+Answer false if the sentence is about a related but different factor (for example electricity or natural gas costs when the
+indicator is the price of crude oil), or only names the indicator without saying the company is affected.
+
+Indicator: {meaning}
+Sentence: {quote}
+
+Reply with JSON only, no other text:
+{{"affected": true | false}}
+"""
+
+
+def check_exposure(quote: str, meaning: str, llm) -> bool | None:
+    """10-K 인용 한 문장이 그 지표에 회사가 영향받는다고 말하는가. 답이 깨지면 None(판정 전으로 둔다)."""
+    try:
+        answer = _json(llm(CHECK_PROMPT.format(meaning=meaning, quote=quote)))
+    except ValueError:
+        return None
+    return answer.get("affected") if isinstance(answer.get("affected"), bool) else None
+
+
 def html_to_text(doc: str) -> str:
     """태그를 없애고 공백을 하나로. 숫자와 %가 다른 태그에 나뉘어 있어도('19</span>%') 붙어서 나와야 한다."""
     t = _TAG.sub("", _BLOCK.sub(" ", doc))

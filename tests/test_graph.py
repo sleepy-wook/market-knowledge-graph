@@ -1,14 +1,16 @@
 """마일스톤 5 · 6: 그날의 그래프(A1~A5)와 회사 공시 속보(B1 · B2). Postgres(ONTO_TEST_DSN)가 필요하다.
 자료는 2026년치 실제 응답을 녹화한 것(지표 · 연준 성명 7건 · KLAC 공시)과 가짜 AI 답."""
 
+import json
 import os
 from datetime import date, timedelta
 
 import pytest
 from conftest import make_llm
+from psycopg.types.json import Jsonb
 from starlette.testclient import TestClient
 
-from onto import flow, graph
+from onto import flow, graph, ingest
 from onto.ingest import add_company
 from onto.mcp_server import web_app
 
@@ -84,9 +86,23 @@ def test_a3_score_is_the_formula(db, world):
     )  # 잰 것이 모자람
 
 
-def test_a4_company_links_need_a_known_target_and_a_real_quote(db, world):
+def test_a4_company_links_need_a_known_target_a_real_quote_and_a_yes(db, world):
+    """12-07 수용 3: 10-K 인용 선은 그 지표에 영향받는다는 문장이라고 AI가 판정한 것만. 판정 전 · 답이 깨짐 · 아니오면 숨긴다."""
     assert world["inserted"]["exposures"] == 3 and world["rejected"] == 2  # tariffs(목록 밖) · 지어낸 인용
+    assert not [k for k in at(db, "2026-12-03")[1] if k[2] == "exposure"]  # 판정 전
+    assert ingest.judge_exposures(db, lambda prompt: "I am not sure.") == 0  # 답이 깨지면 판정 전으로 남는다
+    asked = []
+
+    def judge(prompt: str) -> str:
+        asked.append(prompt)
+        return json.dumps({"affected": "consumer price" not in prompt})  # 물가 인용은 아니라고 답한다
+
+    assert ingest.judge_exposures(db, judge) == 3 and ingest.judge_exposures(db, judge) == 0
+    assert {p.split("Indicator: ")[1].split("\n")[0] for p in asked} == {
+        flow.MEANING[s] for s in ("policy", "dollar", "cpi")
+    }
     nodes, links = at(db, "2026-12-03")
+    assert ("series:cpi", KLAC, "exposure") not in links
     rates = links[("series:policy", KLAC, "exposure")]
     assert rates["strength"] == 2 and "rising interest rates" in rates["quote"]
     assert rates["url"].endswith("klac-20260630.htm") and rates["stated"] == date(2026, 8, 6)
@@ -161,29 +177,39 @@ def test_a7_a_linked_news_event_leaves_after_120_days_with_its_lines(db, world):
     assert WAR not in nodes and not [k for k in links if WAR in k[:2]]
 
 
-def a_story(db, lead: str, opened: str, counts: dict[str, int], base: int = 9) -> str:
-    """이야기 하나: 낱말 lead, 생긴 날, 날마다 센 건수(줄도 그날마다 하나)."""
+def a_story(db, lead: str, opened: str, counts: dict[str, int], base: int = 9, tied=None, more=None) -> str:
+    """이야기 하나: 낱말 lead, 생긴 날, 날마다 센 건수(줄도 그날마다 하나). tied · more는 줄마다 같은 것(없으면 판정 전)."""
     sid = db.execute(
-        "INSERT INTO story (lead, terms, opened, base) VALUES (%s, %s, %s, %s) RETURNING id", (lead, [lead], opened, base)
+        "INSERT INTO story (lead, terms, opened, base) VALUES (%s, %s, %s, %s) RETURNING id",
+        (lead, [lead], opened, base),
     ).fetchone()["id"]
     for day, n in counts.items():
         db.execute("INSERT INTO term_day (term, day, n) VALUES (%s, %s, %s)", (lead, day, n))
         db.execute(
-            "INSERT INTO story_line (story_id, day, title, headline, source, url, n) VALUES (%s, %s, %s, %s, 'x.com', %s, %s)",
-            (sid, day, f"{lead} 이야기", f"{lead.title()} news", f"https://x.com/{lead}/{day}", n),
-        )
+            "INSERT INTO story_line (story_id, day, title, headline, source, url, n, tied, more) "
+            "VALUES (%s, %s, %s, %s, 'x.com', %s, %s, %s, %s)",
+            (sid, day, f"{lead} 이야기", f"{lead.title()} news", f"https://x.com/{lead}/{day}", n,
+             None if tied is None else Jsonb(tied), None if more is None else Jsonb(more)),
+        )  # fmt: skip
     return f"story:{sid}"
 
 
 def test_a8_a_story_tied_to_an_indicator_that_moved_this_week_goes_on_top(db, world):
-    btc = a_story(db, "bitcoin", "2026-12-02", {"2026-12-02": 20, "2026-12-03": 30})
-    big = a_story(db, "openai", "2026-12-01", {"2026-12-02": 90})  # 더 크게 튀었지만 이어진 지표가 없다
-    old = a_story(db, "crypto", "2026-11-20", {"2026-11-25": 30}, base=4)  # 지난 7일 제목이 없다
+    btc = a_story(db, "bitcoin", "2026-12-02", {"2026-12-02": 20, "2026-12-03": 30}, tied={"series:btc": 0})
+    big = a_story(db, "openai", "2026-12-01", {"2026-12-02": 90}, tied={})  # 더 크게 튀었지만 이어진 지표가 없다
+    old = a_story(
+        db, "crypto", "2026-11-20", {"2026-11-25": 30}, base=4, tied={"series:btc": 0}
+    )  # 지난 7일 제목이 없다
     nodes, links = at(db, "2026-12-03")
     week = nodes["series:btc"]["week"]
     # 11-26 60,665.63 → 12-03 52,950.06(녹화한 FRED 값): 평소 7일 움직임의 1.5배를 넘는다
     assert week["change"] == -7715.57 and week["pct"] == -12.7 and week["move"] >= graph.MOVED
-    assert (btc, "series:btc", "story") in links and links[(btc, "series:btc", "story")]["match"] == "bitcoin"
+    tie = links[(btc, "series:btc", "story")]  # 인용은 가장 최근 줄에서 AI가 고른 제목
+    assert (tie["quote"], tie["stated"], tie["url"]) == (
+        "Bitcoin news",
+        date(2026, 12, 3),
+        "https://x.com/bitcoin/2026-12-03",
+    )
     assert (nodes[btc]["top"], nodes[btc]["moved"], nodes[btc]["moved_by"]) == (True, week["move"], "series:btc")
     assert nodes[big]["peak"] > nodes[btc]["peak"] and not nodes[big]["top"] and nodes[big]["moved"] == 0
     assert (old, "series:btc", "story") in links and not nodes[old]["top"] and nodes[old]["peak"] == 0
@@ -196,14 +222,35 @@ def test_a10_only_stories_with_news_this_week_or_loud_words_are_now(db, world):
     db.execute("UPDATE story_line SET title = '첫 소식' WHERE day = '2026-11-01'")
     loud = a_story(db, "nvidia", "2026-11-10", {"2026-11-10": 20}, base=4)  # 새 소식은 없지만 낱말이 평소의 10배
     quiet = a_story(db, "disney", "2026-11-17", {"2026-11-17": 20}, base=4)  # 새 소식 없고 평소의 2배
-    stale = a_story(db, "btc", "2026-11-15", {"2026-11-15": 20}, base=4)  # 비트코인이 크게 움직였어도 조용한 이야기
+    stale = a_story(
+        db, "btc", "2026-11-15", {"2026-11-15": 20}, base=4, tied={"series:btc": 0}
+    )  # 비트코인이 크게 움직였어도 조용한 이야기
     db.cursor().executemany("INSERT INTO term_day (term, day, n) VALUES (%s, %s, %s)",
                             [("nvidia", "2026-12-02", 50), ("disney", "2026-12-01", 10), ("btc", "2026-12-02", 10)])  # fmt: skip
     nodes, _ = at(db, "2026-12-03")
-    assert (nodes[fresh]["now"], nodes[fresh]["label"], nodes[fresh]["last"]) == (True, "openai 이야기", date(2026, 12, 1))
+    assert (nodes[fresh]["now"], nodes[fresh]["label"], nodes[fresh]["last"]) == (
+        True,
+        "openai 이야기",
+        date(2026, 12, 1),
+    )
     assert nodes[loud]["now"] and nodes[loud]["peak"] == 10
     assert not nodes[quiet]["now"] and nodes[quiet]["peak"] == 2 and nodes[quiet]["last"] == date(2026, 11, 17)
     assert nodes["series:btc"]["week"]["move"] >= graph.MOVED and not nodes[stale]["now"] and not nodes[stale]["top"]
+
+
+def test_a11_a_story_is_tied_by_the_headline_the_judge_picked(db, world):
+    """12-07 수용 2 · 5: 선의 인용은 AI가 고른 제목(대표가 아니어도 줄의 제목 셋 중 하나). 범위 밖 번호 · 빈 판정 · 판정 전이면 선이 없다
+    (제목에 crypto · bitcoin 낱말이 있어도)."""
+    more = [{"headline": "Bitcoin drops below $50,000", "source": "cnbc.com", "url": "https://cnbc.com/btc"}]
+    picked = a_story(db, "encryption", "2026-12-03", {"2026-12-03": 30}, more=more, tied={"series:btc": 1, "fed": 2})
+    said_no = a_story(db, "crypto", "2026-12-03", {"2026-12-03": 30}, tied={})
+    not_yet = a_story(db, "bitcoin", "2026-12-03", {"2026-12-03": 30})
+    nodes, links = at(db, "2026-12-03")
+    x = links[(picked, "series:btc", "story")]
+    assert (x["quote"], x["source"], x["url"]) == ("Bitcoin drops below $50,000", "cnbc.com", "https://cnbc.com/btc")
+    assert (picked, "fed", "story") not in links and "fed" in nodes  # 줄의 제목은 둘뿐이라 3번은 버린다
+    assert not [k for k in links if k[0] in (said_no, not_yet)]
+    assert nodes[picked]["lines"][0]["more"] == more  # 패널 · 문답 도구에도 더 고른 제목이 나간다
 
 
 def test_a9_only_the_schedule_of_the_next_seven_days_is_on_the_map(db, world):
@@ -211,6 +258,8 @@ def test_a9_only_the_schedule_of_the_next_seven_days_is_on_the_map(db, world):
     db.execute("INSERT INTO upcoming (kind, day, title, url) VALUES ('fomc', '2026-12-09', 'FOMC 결정', %s)",
                (flow.FOMC_CALENDAR,))  # fmt: skip
     soon = lambda day: graph.read(db, date.fromisoformat(day), today=TODAY)["upcoming"]
-    assert soon("2026-12-03") == [{"kind": "fomc", "day": date(2026, 12, 9), "title": "FOMC 결정", "url": flow.FOMC_CALENDAR}]
+    assert soon("2026-12-03") == [
+        {"kind": "fomc", "day": date(2026, 12, 9), "title": "FOMC 결정", "url": flow.FOMC_CALENDAR}
+    ]
     assert soon("2026-12-01") == []  # 8일 뒤는 아직
     assert soon("2026-12-09")[0]["day"] == date(2026, 12, 9)  # 그날도 실린다

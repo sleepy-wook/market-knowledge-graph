@@ -218,6 +218,12 @@ CREATE TABLE IF NOT EXISTS story_line (
 	extracted_by text,
 	PRIMARY KEY (story_id, day)
 );
+-- 하루 여러 제목 · 선을 AI 판단으로(2026-12-07). more: 대표 제목 말고 서로 다른 사실을 말하는 제목 최대 2개 [{"headline", "source", "url"}]
+-- tied: 이 줄의 제목(0 = 대표, 1부터 more)이 값 · 움직임을 직접 말하는 지표 {"series:btc": 0}. 둘 다 NULL = 아직 고르지 않음
+ALTER TABLE story_line ADD COLUMN IF NOT EXISTS more jsonb;
+ALTER TABLE story_line ADD COLUMN IF NOT EXISTS tied jsonb;
+-- 10-K 인용이 정말 그 지표에 회사가 영향받는다고 말하는지 AI 판정. NULL = 판정 전(화면에 안 나간다), true만 선
+ALTER TABLE exposure ADD COLUMN IF NOT EXISTS verdict boolean;
 
 -- 마일스톤 9: 관심 종목. 매일 `onto refresh`가 켜진 줄의 회사만 공시를 받는다.
 -- 빼기는 active = false(수집만 멈춘다. 모은 자료는 남는다). 예: 319201 · 2026-12-05 · '장비주 대표' · true

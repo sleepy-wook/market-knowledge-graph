@@ -370,18 +370,20 @@ def test_m5_moved_indicator_with_my_companys_10k_quote(plan):
                      (d, 80 + 0.001 * i + jump, d, d, 4 + 0.001 * i, d, d, 100 + 0.001 * i + jump, d))  # fmt: skip
     plan.execute("INSERT INTO filing VALUES ('0000319201-26-000027', '10-K', '2026-08-06', '{}', 'klac-20260630.htm')")
     plan.execute("INSERT INTO filing_company VALUES ('0000319201-26-000027', %s)", (KLAC,))
-    for s, q in (
-        ("brent", "Higher energy costs could raise our expenses."),
-        ("y2", "Interest rates affect us."),
-        ("dollar", "Translation adjustments are included in AOCI."),
-    ):  # fmt: skip  달러 인용엔 달러 낱말이 없다
-        plan.execute("INSERT INTO exposure VALUES (%s, %s, 2, %s, '0000319201-26-000027', 'test')", (KLAC, s, q))
+    for s, q, verdict in (
+        ("brent", "Higher oil prices could raise our expenses.", True),
+        ("y2", "Interest rates affect us.", True),
+        ("dollar", "Translation adjustments are included in AOCI.", False),
+    ):  # fmt: skip  달러 인용은 달러에 영향받는다는 문장이 아니라고 판정됨
+        plan.execute(
+            "INSERT INTO exposure VALUES (%s, %s, 2, %s, '0000319201-26-000027', 'test', %s)", (KLAC, s, q, verdict)
+        )
     plans.record_trade(plan, KLAC, "buy", 151, qty=4, on=date(2026, 12, 2))
     snapshot(plan, FakeKisDaily({"KLAC": (4, 151, 150)}, {}), today)
     got = mine(plan, today)
-    (m,) = got["moved"]  # 달러는 크게 움직였지만 인용에 지표 낱말이 없어 빠진다
+    (m,) = got["moved"]  # 달러는 크게 움직였지만 인용이 아니오로 판정돼 빠진다
     assert (m["ticker"], m["indicator"], m["quote"], m["said"]) == (
-        "KLAC", "브렌트유", "Higher energy costs could raise our expenses.", date(2026, 8, 6),
+        "KLAC", "브렌트유", "Higher oil prices could raise our expenses.", date(2026, 8, 6),
     )  # fmt: skip
     assert m["move"] >= 0.5 and m["url"].endswith("/000031920126000027/klac-20260630.htm")
     brent = next(n for n in graph.read(plan, today)["nodes"] if n["id"] == "series:brent")
