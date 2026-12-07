@@ -139,12 +139,14 @@ Reply with JSON only, no other text:
 p is your probability, from 0 to 1, that B is the same story as A.
 """
 
-# 12-03 비트코인 이야기는 대표 제목 하나만 남아 같은 날의 NSA 경고 · 빅테크 촉구 기사가 빠졌다 → 다른 사실을 말하는 제목을 더 고른다
+# 12-03 비트코인 이야기는 대표 제목 하나만 남아 같은 날의 NSA 경고 · 빅테크 촉구 기사가 빠졌다 → 다른 사실을 말하는 제목을 더 고른다.
+# 그래도 12-07 다시 보기에서 후보의 NSA 제목 3개를 두고 논평 · 빅테크만 골랐다 → 이야기를 일으킨 쪽(누가 말하거나 한 일)을 먼저
 LINE_PROMPT = """Below are numbered news headlines from {day} about one news story.
 Write one plain Korean line of at most 40 characters saying what happened.
 Use only what the headlines say. No opinion, no cause the headlines do not state.
-Then pick up to {more} other headlines (by number, never 1) that each state a different fact from headline 1 and from each other.
-Pick none if they repeat headline 1.
+Then pick up to {more} other headlines (by number, never 1) that each state a fact headline 1 does not, and differ from each other.
+First pick a headline that names who said or did what set off the story (an agency, company, official or report) if headline 1 does not name them.
+Do not pick headlines that only repeat headline 1's move or give commentary. Pick none if all of them do.
 
 {titles}
 

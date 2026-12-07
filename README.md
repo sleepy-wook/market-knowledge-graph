@@ -54,7 +54,7 @@ Wikipedia misses most company news, so a second path counts words. Each day the 
 
 The model is asked yes/no questions (do these headlines describe one event, is this the same story as one already alive, does today's spike continue it) and writes one Korean line per day. A story also goes on without a new spike: on a day when at least 10 headlines carry two or more of its words, the model is asked whether they report a new fact in the same story. It does not choose what matters: a story exists because of a count, and its size is today's count divided by the count before it appeared. A story stays for 30 days after its last line.
 
-Each day's line keeps the main headline and up to two more that the model picks by number because they state a different fact (on 3 December the bitcoin crash and the NSA's quantum-encryption warning were the same story). Only headline, outlet and URL are kept.
+Each day's line keeps the main headline and up to two more that the model picks by number because they state a different fact, first one that names who said or did what set off the story (on 3 December the bitcoin crash and the NSA's quantum-encryption warning were the same story). Only headline, outlet and URL are kept.
 
 A story is linked to an indicator or the Fed only when the model, shown that day's headlines and a list of ids, says one of the headlines itself reports on it ("Bitcoin falls below $80,000" reports the price of bitcoin). The line carries that headline. A story that merely mentions crypto gets no line. If a headline names a listed company, a line goes to that company by name match, without the model; the company is drawn as a small dot when its filings have not been loaded. Stored rows are counts, headlines and links.
 
