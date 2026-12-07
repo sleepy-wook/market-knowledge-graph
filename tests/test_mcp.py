@@ -108,9 +108,11 @@ def holding(db, fake_fetch):
     db.execute(  # 지표는 원래 flow-sync가 넣는다. 영향 선은 있는 지표로만 생긴다
         "INSERT INTO series (id, name, unit, source, url) VALUES "
         "('policy', '기준금리 상단', '%', '연준', 'https://fred.stlouisfed.org/series/DFEDTARU'), "
-        "('cpi', '소비자물가', '전년 대비 %', 'BLS', 'https://fred.stlouisfed.org/series/CPIAUCSL')"
+        "('cpi', '소비자물가', '전년 대비 %', 'BLS', 'https://fred.stlouisfed.org/series/CPIAUCSL'), "
+        "('dollar', '달러 지수', '지수', '연준', 'https://fred.stlouisfed.org/series/DTWEXBGS')"
     )
     add_company(db, "KLAC", fake_fetch, make_llm("customers_good"), date(2026, 11, 1))
+    db.execute("UPDATE exposure SET verdict = (series_id <> 'dollar')")  # 달러 인용은 판정이 아니오
     plans.set_plan(db, 319201, entry=820, stop=750, target=1000, reason="AI 장비 수요가 이어진다", on=date(2026, 10, 1))
     db.execute(
         "INSERT INTO observation (series_id, period, value, known) VALUES "
@@ -156,6 +158,7 @@ def test_check_holdings_lays_facts_since_the_plan_beside_the_price(holding):
     assert rates["url"].endswith("klac-20260630.htm")
     prices = next(e for e in klac["exposures"] if e["indicator"] == "소비자물가")  # 지수가 아니라 화면에 보이는 % 끼리
     assert (prices["then"], prices["now"], prices["change"]) == ("4.0", "5.0", "1.00")
+    assert "달러 지수" not in {e["indicator"] for e in klac["exposures"]}  # 판정이 아니오인 인용은 지도처럼 숨긴다
     # 그래프에 없는 잔고 종목은 알린다. 수량은 나가지 않는다
     assert zzzz["in_graph"] is False and "ZZZZ" in got["note"]
     assert not _keys(got) & {"qty", "shares", "amount", "account"}

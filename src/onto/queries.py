@@ -271,7 +271,7 @@ def check(conn, today: date, held: dict | None = None, days: int = 30) -> list[d
     행: {"ticker", "name", "in_graph", "held", "since", "plan"(entry · stop · target · reason · status · created · bought, 없으면 null),
          "price": {"now", "avg", "vs_avg_pct", "to_stop_pct", "to_target_pct"}(아는 것만),
          "filings"(8-K · 10-Q · 10-K), "stories"(제목에 이 회사 이름이 나온 이야기 줄), "fed"(그 사이 연준 결정),
-         "exposures"(최근 10-K가 영향받는다고 쓴 지표: 인용문 · 기준일 값 · 지금 값 · 변화), "last_earnings"(마지막 8-K 2.02 날)}"""
+         "exposures"(최근 10-K가 영향받는다고 쓴 지표: 인용문 · 기준일 값 · 지금 값 · 변화. 지도처럼 판정이 예인 인용만), "last_earnings"(마지막 8-K 2.02 날)}"""
     from onto.flow import read as flow_read
     from onto.plans import list_plans
 
@@ -313,7 +313,8 @@ def check(conn, today: date, held: dict | None = None, days: int = 30) -> list[d
                 """
                 SELECT e.series_id, s.name, s.unit, e.strength, e.quote, f.filed, f.accession, f.document
                 FROM exposure e JOIN series s ON s.id = e.series_id JOIN filing f ON f.accession = e.accession
-                WHERE e.cik = %s AND f.filed = (SELECT max(f2.filed) FROM exposure e2 JOIN filing f2 USING (accession) WHERE e2.cik = %s)
+                WHERE e.cik = %s AND e.verdict IS TRUE
+                  AND f.filed = (SELECT max(f2.filed) FROM exposure e2 JOIN filing f2 USING (accession) WHERE e2.cik = %s)
                 ORDER BY e.strength DESC, e.series_id
                 """,
                 (c["cik"], c["cik"]),
