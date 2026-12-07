@@ -92,7 +92,10 @@ CALENDAR = _set(
     "october november december monday tuesday wednesday thursday friday saturday sunday today"
 )
 _WORD = re.compile(r"[A-Za-z][A-Za-z'&-]+")
-_SUFFIX = _set("inc corp corporation co company ltd plc holdings holding group the sa nv ag se lp llc trust class com")
+# pbc: 공익법인("Anthropic, PBC"). 빠져 있어 이름이 "anthropic pbc"가 되고 제목의 Anthropic에 ANT가 안 붙었다
+_SUFFIX = _set(
+    "inc corp corporation co company ltd plc holdings holding group the sa nv ag se lp llc trust class com pbc"
+)
 
 # "같은 사건인가"로 물으면 상장 서류와 상장, 퇴진과 복귀를 다른 일로 본다(두 모델 모두) → "같은 이야기의 후속인가"로 묻는다
 SAME_PROMPT = """Group A is how a news story was reported on {da}. Group B is headlines from {db}.

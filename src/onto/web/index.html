@@ -290,7 +290,7 @@ function show(id) {
   close.addEventListener("click", hide);
   const body = [close, el("h2", "", n.label)];
   if (n.type === "indicator") {
-    body.push(el("p", "sub", `지표, ${n.unit}`));
+    body.push(el("p", "sub", `개발자가 고른 지표, ${n.unit}`));
     const big = el("p", "big", fmt(n.value, n.unit));
     if (n.change != null) big.append(el("small", "", `91일 전보다 ${signed(n.change)}${n.unit === "달러" ? "달러" : n.unit === "지수" ? "" : "%p"}`));
     body.push(big);
@@ -303,7 +303,7 @@ function show(id) {
     const p = el("p", "sub"); p.append(source(n.url, n.source + " 원문 보기")); body.push(p);
     if (n.via) { const v = el("p", "sub"); v.append("위키백과 '오늘의 사건' 목록에서 고른 줄입니다. 제목은 AI가 우리말로 옮겼습니다. ", source(n.via, "그날 목록 보기")); body.push(v); }
   } else if (n.type === "story") {
-    body.push(el("p", "sub", `기사 제목에서 튄 이야기, ${n.date}부터`));
+    body.push(el("p", "sub", `기사가 갑자기 몰린 이야기, ${n.date}부터`));
     const big = el("p", "big", `평소의 ${n.size.toFixed(1)}배`);
     big.append(el("small", "", `그날 제목 ${n.n ? n.n + "건" : "5건 미만"}, 생기기 전 평소 ${n.base}건`));
     body.push(big);
@@ -316,7 +316,7 @@ function show(id) {
       return li;
     }), ""));
     const p = el("p", "sub");
-    p.append("경제 매체 기사 제목을 세어 평소보다 튄 낱말을 묶은 것입니다. 줄마다 제목은 AI가 우리말로 옮겼고, 다른 사실을 말하는 기사 제목(최대 2개)도 AI가 더 골랐습니다. 크기는 건수로만 정합니다. 제목 자료: ", source(n.url, "GDELT 프로젝트"));
+    p.append("경제 매체 기사 제목에 같은 말이 평소보다 몇 배 많이 나오면, 그 기사들을 한 이야기로 묶습니다. 줄마다 제목은 AI가 우리말로 옮겼고, 다른 사실을 말하는 기사 제목(최대 2개)도 AI가 더 골랐습니다. 크기는 건수로만 정합니다. 제목 자료: ", source(n.url, "GDELT 프로젝트"));
     body.push(p);
   } else if (n.type === "listed") {
     body.push(el("p", "sub", "기사 제목에 이름이 나온 상장사입니다. SEC 회사 목록의 이름과 낱말이 같아서 붙였고, 이 회사의 공시는 받지 않았습니다. 이야기가 사라지면 이 점도 사라집니다."));
@@ -325,6 +325,7 @@ function show(id) {
     const p = el("p", "sub"); p.append(source(n.url, "SEC 원문 보기")); body.push(p);
   } else {
     body.push(el("p", "sub", n.type === "company" ? `${n.name}, 최근 공시 ${n.date}` : n.name ? "공시에 이름이 적힌 고객입니다." : "공시가 이름을 밝히지 않은 고객입니다."));
+    if (n.type === "company") body.push(el("p", "sub", "개발자의 관심 종목입니다. 개발자가 가진 종목은 자동으로 들어갑니다. SEC 공시를 받습니다."));
     if (n.plan) { const p = el("p", "sub"); const a = el("a", "", "내 계획이 있는 종목입니다. 계획 보기"); a.href = "/plans"; p.append(a); body.push(p); }
   }
   const score = el("div", "score");
@@ -566,21 +567,22 @@ async function draw() {
         nl.append(a);
       });
     }
-    nl.append(el("div", "sub", "기사 제목에서 크게 튄 이야기(지난 7일)"));
+    nl.append(el("div", "sub", "기사가 갑자기 몰린 이야기(지난 7일)"));
     live.forEach((n, i) => make(n, "news", i < nS, nl));  // pick으로 섞지 않는다: 순서가 곧 내용
     fold = null;
     if (still.length) {
       fold = el("button", "more fold"); fold.type = "button"; fold.addEventListener("click", () => { open = !open; focus(); }); nl.append(fold);
       still.forEach((n) => { make(n, "news", false, nl); quiet.push(n.id); });
     }
-    if (nE) nl.append(el("div", "sub", "위키백과에 오른 사건(지난 30일, 선이 있는 것)"));
+    if (nE) nl.append(el("div", "sub", "위키백과에 오른 사건(지난 30일, 지표나 연준과 이어진 것)"));
     pick(shown.slice(0, nE), nE).forEach((n) => make(n, "news", true, nl));
     events.filter((n) => !shown.slice(0, nE).includes(n)).forEach((n) => { make(n, "news", false, nl); rest.push(n.id); });
     more = el("div", "more"); nl.append(more);
-    const side = el("section", "col side"), ih = el("h2", "", "지표"), il = el("div", "list ind"), ch = el("h2", "", "회사"), cl = el("div", "list co");
-    ih.append(el("small", "", `${by("indicator").length}개와 연준`)); ch.append(el("small", "", `지켜보는 ${firms.length}곳`));
+    // 칸 제목이 기준이다(폰은 small을 숨기므로 기준은 제목에, 개수 · 덧붙임은 small에)
+    const side = el("section", "col side"), ih = el("h2", "", "개발자가 고른 지표"), il = el("div", "list ind"), ch = el("h2", "", "개발자의 관심 종목"), cl = el("div", "list co");
+    ih.append(el("small", "", `${by("indicator").length}개와 연준`)); ch.append(el("small", "", `${firms.length}곳, 가진 종목은 자동 포함`));
     inds.forEach((n) => make(n, "ind", true, il)); firms.forEach((n) => make(n, "co", true, cl));
-    if (listed.length) { cl.append(el("div", "sub", "이야기에 이름이 나온 상장사")); const pills = el("div", "pills"); cl.append(pills); listed.forEach((n) => make(n, "co", true, pills)); }
+    if (listed.length) { cl.append(el("div", "sub", "뉴스 제목에 이름이 나온 상장사(공시는 안 받음)")); const pills = el("div", "pills"); cl.append(pills); listed.forEach((n) => make(n, "co", true, pills)); }
     side.append(ih, il, ch, cl);
     cols.append(news, el("div", "fan"), side); lists = [nl, il, cl];
   }
@@ -634,7 +636,7 @@ async function draw() {
     }
     const left = rest.filter((id) => !on.has(id)).length;
     if (more) { more.textContent = left ? `그 밖의 사건 ${left}개는 접어 둠` : ""; more.hidden = !left; }
-    if (fold) fold.textContent = open ? "조용해진 이야기 접기" : `조용해진 이야기 ${quiet.length}개(이번 주 새 소식 없음) 보기`;
+    if (fold) fold.textContent = open ? "새 기사가 없는 이야기 접기" : `이번 주 새 기사가 없는 이야기 ${quiet.length}개 보기`;
     requestAnimationFrame(lay);
   }
   let wait = null;

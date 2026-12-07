@@ -243,9 +243,11 @@ def test_8_a_word_that_is_a_listed_company_tags_the_story(db):
         "1": {"cik_str": 27419, "ticker": "TGT", "title": "TARGET CORP"},
         "2": {"cik_str": 70858, "ticker": "BAC", "title": "BANK OF AMERICA CORP /DE/"},
         "3": {"cik_str": 1120193, "ticker": "NDAQ", "title": "NASDAQ, INC."},
+        "4": {"cik_str": 2130357, "ticker": "ANT", "title": "Anthropic, PBC"},
     })  # fmt: skip
-    # 세 낱말 이름은 맞추지 않는다. nasdaq은 제목에서 거래소 표시("NASDAQ:CRWV")로 쓰여서 뺀다
-    assert names == {"coreweave": (1769628, "CRWV"), "target": (27419, "TGT")}
+    # 세 낱말 이름은 맞추지 않는다. nasdaq은 제목에서 거래소 표시("NASDAQ:CRWV")로 쓰여서 뺀다.
+    # PBC(공익법인)도 꼬리말: 빼지 않으면 "anthropic pbc"라 제목의 Anthropic에 ANT가 안 붙었다
+    assert names == {"coreweave": (1769628, "CRWV"), "target": (27419, "TGT"), "anthropic": (2130357, "ANT")}
     feed = Feed({6: titles("Coreweave", 15) + titles("price target", 15)})  # 소문자 target은 회사가 아니다
     story.sync(db, feed, fake_llm(), day(7), since=D0, names=names)
     found = {s["terms"][0]: (s["ciks"], s["tickers"]) for s in stories(db)}
