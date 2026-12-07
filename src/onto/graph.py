@@ -105,7 +105,8 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
             "change": None if before is None else round(now - before, 2),
             "usual": round(_scale(pts, asof), 4),  # 평소 SPAN일 움직임(0이면 아직 잴 수 없음)
             "week": week,
-            "spark": [[k, v] for k, v in year[:: max(1, len(year) // 60)]],
+            # 끝에서부터 고른다: 앞에서 고르면 마지막 값이 빠져 그래프가 며칠 전에서 끝나고, AI가 그 값을 지금 값으로 읽었다
+            "spark": [[k, v] for k, v in year[::-1][:: max(1, len(year) // 60)][::-1]],
             "source": s["source"], "url": s["url"],
         }  # fmt: skip
 

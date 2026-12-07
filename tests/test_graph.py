@@ -217,6 +217,13 @@ def test_a8_a_story_tied_to_an_indicator_that_moved_this_week_goes_on_top(db, wo
     assert nodes["series:y2"]["week"]["pct"] is None  # 단위가 %인 지표는 %p(변화)만
 
 
+def test_a8_every_indicator_spark_ends_at_its_value(db, world):
+    # 1년 값을 앞에서부터 듬성듬성 골라 비트코인 그래프가 12-03에서 끝났고, AI가 그 값을 지금 값으로 읽었다
+    nodes, _ = at(db, "2026-12-03")
+    sparks = {k: n["spark"][-1][1] for k, n in nodes.items() if n["type"] == "indicator"}
+    assert sparks == {k: nodes[k]["value"] for k in sparks} and len(sparks) >= 9
+
+
 def test_a10_only_stories_with_news_this_week_or_loud_words_are_now(db, world):
     fresh = a_story(db, "openai", "2026-11-01", {"2026-11-01": 30, "2026-12-01": 40})  # 12-01에 새 소식
     db.execute("UPDATE story_line SET title = '첫 소식' WHERE day = '2026-11-01'")
