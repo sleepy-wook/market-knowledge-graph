@@ -104,7 +104,9 @@ def _main(argv: list[str] | None = None) -> str | None:
     w = sub.add_parser("news-sync", help="바깥 사건: 위키백과 '오늘의 사건' 목록에서 고른 줄을 사건으로 넣는다")
     w.add_argument("--since", type=date.fromisoformat, help="이 날부터(기본 2026-01-01)")
     t = sub.add_parser(
-        "story-sync", help="이야기 노드: 기사 제목(GDELT)에서 평소보다 튄 낱말을 찾아 이야기를 만들거나 잇는다"
+        "story-sync",
+        help="이야기 노드: 기사 제목(GDELT)에서 평소보다 튄 낱말을 찾아 이야기를 만들거나 잇는다. "
+        "15분마다: 오늘(UTC) 지금까지의 제목으로 세고, UTC 자정 + 20분 뒤 첫 실행이 어제를 마감한다",
     )
     t.add_argument("--since", type=date.fromisoformat, help="이 날부터(기본 2026-09-01)")
     t.add_argument("--workers", type=int, default=6, help="나란히 받는 수(기본 6. 하루치가 분 단위 파일 1,440개다)")
@@ -222,27 +224,31 @@ def _main(argv: list[str] | None = None) -> str | None:
         return
     if args.cmd == "story-sync":
         import json
+        from datetime import UTC, datetime
+        from functools import cache
 
         from onto import story
         from onto.sec import TICKERS_URL
 
         if missing := [k for k in ("ONTO_DSN", "ANTHROPIC_API_KEY") if not os.environ.get(k)]:
             raise SystemExit(f"{', '.join(missing)}가 없다(.env). 값은 출력하지 않는다")
-        # 회사 꼬리표는 SEC 회사 목록이 있을 때만 붙인다(SEC_USER_AGENT가 없으면 이야기만 만든다)
+        # 회사 꼬리표는 SEC 회사 목록이 있을 때만 붙인다(SEC_USER_AGENT가 없으면 이야기만 만든다).
+        # 15분마다 돌고 대부분의 실행은 줄을 쓰지 않으니 목록은 줄을 쓸 때 처음 받는다
         ua = os.environ.get("SEC_USER_AGENT")
-        names = story.company_names(json.loads(SecClient(ua)(TICKERS_URL))) if ua else None
+        names = cache(lambda: story.company_names(json.loads(SecClient(ua)(TICKERS_URL)))) if ua else None
+        now = datetime.now(UTC).replace(tzinfo=None)
         with connect(os.environ["ONTO_DSN"]) as conn:
             apply_schema(conn)
-            stats = story.sync(
+            stats = story.sync_now(
                 conn,
                 story.Gal(args.workers),
                 claude_llm(),
-                date.today(),
+                now,
                 since=args.since or story.START,
                 names=names,
                 judge=claude_llm(JUDGE_MODEL),
             )
-        print(f"{date.today()} story-sync: {stats}")
+        print(f"{now:%Y-%m-%d %H:%M} UTC story-sync: {stats}")
         return
     if args.cmd == "ask":
         from onto import ask

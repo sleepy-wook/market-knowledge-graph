@@ -2,7 +2,7 @@
 제목은 지어낸 것이다: 날마다 바탕 제목 6건("Markets steady …")이 있고, 그 위에 시험할 낱말을 얹는다. 네트워크와 AI는 가짜."""
 
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 
 from onto import graph, story
 
@@ -34,8 +34,8 @@ class Feed:
         return titles("Markets steady", 6) + self.extra.get((when - D0).days, [])
 
 
-def fake_llm(same: bool = True, new: bool = True, more=(), tie=lambda prompt: []):
-    """같은 이야기인지 물으면 same(새 사실이 있는지는 new)을, 한 사건인지 물으면 예를,
+def fake_llm(same: bool = True, new: bool = True, more=(), tie=lambda prompt: [], one: bool = True):
+    """같은 이야기인지 물으면 same(새 사실이 있는지는 new)을, 한 사건인지 물으면 one을,
     한 줄을 물으면 "한 줄: 첫 제목"과 more(더 고른 번호)를, 지표를 물으면 tie(prompt)를 답한다.
     받은 프롬프트는 .asked · .ones · .lines · .ties에 남는다."""
 
@@ -45,7 +45,7 @@ def fake_llm(same: bool = True, new: bool = True, more=(), tie=lambda prompt: []
             return json.dumps({"same": same, "new": new, "p": 0.97 if same else 0.08})
         if '"one"' in prompt:
             llm.ones.append(prompt)
-            return json.dumps({"one": True, "p": 0.9})
+            return json.dumps({"one": one, "p": 0.9})
         if '"ties"' in prompt:
             llm.ties.append(prompt)
             return json.dumps({"ties": tie(prompt)})
@@ -393,3 +393,147 @@ def test_9_peak_is_the_biggest_day_of_the_last_week_not_today(db):
     assert (s["n"], s["size"], s["peak"]) == (6, round(6 / one, 2), round(15 / one, 2))
     [s] = story.read(db, day(13))  # 7일 창(day 7 ~ 13)에 15건인 날(day 6)은 없다
     assert s["peak"] == round(8 / one, 2)
+
+
+# 15분마다(2026-12-07 계획 A1~A6): 오늘(UTC) 지금까지의 제목으로 세고, UTC 자정 + 20분이 지난 첫 실행이 그날을 마감한다
+
+
+def at(i: int, hour: int, minute: int = 0) -> datetime:
+    """day(i)의 UTC 시각."""
+    return datetime.combine(day(i), time(hour, minute))
+
+
+class Minutes:
+    """분 단위 가짜 GDELT. extra: {날: [(그날 몇 번째 분, 제목들)]}. 날마다 0분에 바탕 제목 6건.
+    read(day)는 그날 모든 분의 제목, minutes(분들)는 분마다 제목(없는 분은 None = 404). 받은 분은 .fetched에 남는다."""
+
+    def __init__(self, extra: dict[int, list[tuple[int, list]]]):
+        self.extra, self.fetched = extra, []
+
+    def _of(self, when: date) -> dict[int, list]:
+        out = {0: titles("Markets steady", 6)}
+        for m, rows in self.extra.get((when - D0).days, []):
+            out[m] = out.get(m, []) + rows
+        return out
+
+    def __call__(self, when: date):
+        return [r for _, rows in sorted(self._of(when).items()) for r in rows]
+
+    def minutes(self, stamps: list[datetime]) -> dict:
+        self.fetched += stamps
+        return {t: self._of(t.date()).get(t.hour * 60 + t.minute) for t in stamps}
+
+
+CW = titles("Coreweave", 45)
+
+
+def coreweave_day() -> Minutes:
+    """day 7(UTC): 01시 8건, 05시 7건, 10시 10건, 20시 15건, 23시 5건(하루 45건)."""
+    return Minutes({7: [(60, CW[:8]), (300, CW[8:15]), (600, CW[15:25]), (1200, CW[25:40]), (1380, CW[40:])]})
+
+
+def calls(llm) -> tuple:
+    return tuple(len(x) for x in (llm.asked, llm.ones, llm.lines, llm.ties))
+
+
+def partial(db, d: date) -> set:
+    return {r["partial"] for r in db.execute("SELECT partial FROM term_day WHERE day = %s", (d,))}
+
+
+def test_15m_a1_a_story_opens_from_todays_titles_so_far_and_the_day_stays_open(db):
+    n = story.sync_now(db, coreweave_day(), fake_llm(), at(7, 6), since=D0)
+    assert (n["days"], n["stories"]) == (7, 1)  # 0~6일은 마감, 7일은 06시까지의 15건으로 연다
+    [s] = stories(db)
+    assert (s["lead"], s["opened"]) == ("coreweave", day(7))
+    assert [(r["day"], r["n"]) for r in db.execute("SELECT day, n FROM story_line")] == [(day(7), 15)]
+    assert partial(db, day(7)) == {True} and partial(db, day(6)) == {False}
+
+
+def test_15m_a2_running_again_the_same_day_adds_nothing_and_asks_nothing(db):
+    feed, llm = coreweave_day(), fake_llm()
+    story.sync_now(db, feed, llm, at(7, 6), since=D0)
+    asked, first = calls(llm), list(feed.fetched)
+    feed.fetched.clear()
+    story.sync_now(db, feed, llm, at(7, 12), since=D0)
+    assert calls(llm) == asked and len(stories(db)) == 1
+    assert db.execute("SELECT count(*) AS c FROM story_line").fetchone()["c"] == 1
+    assert db.execute("SELECT n FROM term_day WHERE term = 'coreweave' AND day = %s", (day(7),)).fetchone()["n"] == 25
+    assert not set(feed.fetched) & {
+        t for t in first if t < at(7, 5, 30)
+    }  # 받은 분은 다시 받지 않는다(없던 분만 30분 동안 다시 본다)
+
+
+def test_15m_a3_a_cluster_judged_not_one_event_is_not_asked_again_that_day(db):
+    feed, llm = coreweave_day(), fake_llm(one=False)
+    story.sync_now(db, feed, llm, at(7, 6), since=D0)
+    story.sync_now(db, feed, llm, at(7, 12), since=D0)
+    assert len(llm.ones) == 1 and stories(db) == []
+
+
+def test_15m_a4_the_day_closes_after_midnight_with_its_full_count_and_its_line_rewritten(db):
+    feed, llm = coreweave_day(), fake_llm()
+    count = lambda: db.execute(
+        "SELECT n, partial FROM term_day WHERE term = 'coreweave' AND day = %s", (day(7),)
+    ).fetchone()  # fmt: skip
+    story.sync_now(db, feed, llm, at(7, 6), since=D0)
+    story.sync_now(db, feed, llm, at(7, 21, 55), since=D0)
+    assert (count()["n"], count()["partial"]) == (40, True)  # 21:55에는 마감하지 않는다(23시 5건은 아직)
+    story.sync_now(db, feed, llm, at(8, 0, 10), since=D0)
+    assert count()["partial"] is True  # 자정 + 20분 전
+    written = len(llm.lines)
+    story.sync_now(db, feed, llm, at(8, 0, 25), since=D0)
+    assert (count()["n"], count()["partial"]) == (45, False)
+    assert [r["n"] for r in db.execute("SELECT n FROM story_line WHERE day = %s", (day(7),))] == [45]
+    assert len(llm.lines) == written + 1  # 그날 줄 하나를 하루 전체 제목으로 다시 썼다
+    assert partial(db, day(8)) == {True}  # 마감한 실행이 오늘 것도 센다
+
+
+def test_15m_a5_daily_caps_count_every_run_of_the_day(db):
+    early = titles("Alpha", 19) + titles("Bravo", 18) + titles("Charlie", 17)
+    late = titles("Delta", 16) + titles("Echo", 15) + titles("Foxtrot", 14) + titles("Golf", 13)
+    feed = Minutes({7: [(60, early), (600, late)]})
+    assert story.sync_now(db, feed, fake_llm(), at(7, 6), since=D0)["stories"] == 3
+    assert story.sync_now(db, feed, fake_llm(), at(7, 12), since=D0)["stories"] == 2  # 하루 MAX_NEW(5)에서 남은 둘
+    assert [s["lead"] for s in stories(db)] == ["alpha", "bravo", "charlie", "delta", "echo"]
+
+
+def test_15m_a5_a_day_that_used_up_its_asks_in_an_earlier_run_asks_no_more(db, monkeypatch):
+    """06일 이야기 둘(양자 암호 · 칠레 리튬). 07일 01시에 양자 이야기 낱말 둘이 든 제목 12건, 10시에 리튬 이야기 낱말 둘이 든 제목 12건."""
+    monkeypatch.setattr(story, "MAX_ASK", 1)
+    feed = Minutes({
+        6: [(0, titles("Quantum Encryption", 10) + titles("Bitcoin Quantum", 10)
+                + titles("Lithium Mine", 10) + titles("Chile Lithium", 10))],
+        7: [(60, titles("Bitcoin falls on encryption fears", 12)), (600, titles("Chile mine strike", 12))],
+    })  # fmt: skip
+    llm = fake_llm()
+    story.sync_now(db, feed, llm, at(7, 6), since=D0)
+    assert len(stories(db)) == 2 and len(llm.asked) == 1
+    story.sync_now(db, feed, llm, at(7, 12), since=D0)
+    assert len(llm.asked) == 1  # 앞선 실행에서 하루치(1번)를 다 물었다
+
+
+def test_15m_a6_todays_story_shows_its_count_so_far_and_older_ones_keep_the_last_closed_day(db):
+    feed = Minutes({6: [(0, titles("Huang Nvidia", 15))], 7: [(60, CW[:15] + titles("Huang Nvidia", 2))]})
+    story.sync_now(db, feed, fake_llm(), at(7, 6), since=D0)
+    shown = {s["lead"]: (s["n"], s["size"]) for s in story.read(db, day(7))}
+    assert shown["coreweave"][0] == 15 and shown["coreweave"][1] > 0
+    assert shown["nvidia"][0] == 15  # 어제 연 이야기는 마감 전까지 어제 건수(06시까지 2건이라 줄어 보이지 않게)
+
+
+def test_15m_a4_the_close_counts_a_joined_line_by_the_word_it_was_written_with(db):
+    """독립 평가에서 나온 것: 06시에 묶음이 붙어 쓴 줄(n = 묶음의 대표 낱말 건수)을 마감이 이야기의 대표 낱말로 다시 세어 0건이 됐다.
+    붙은 뒤 이야기 낱말이 늘어도 그날 줄이 이미 있으면 새 사실이 있는지 다시 묻지 않는다."""
+    usual = titles("Anthropic", 16) + titles("Ipo", 16) + titles("Debut", 16)
+    feed = Minutes({
+        **{i: [(0, usual)] for i in range(6)},
+        6: [(0, usual + titles("Anthropic Ipo", 15))],
+        7: [(0, usual), (60, titles("Anthropic Shares Debut", 15))],
+    })  # fmt: skip
+    llm = fake_llm()
+    story.sync_now(db, feed, llm, at(7, 6), since=D0)
+    story.sync_now(db, feed, llm, at(8, 0, 30), since=D0)
+    assert len(stories(db)) == 1 and len(llm.asked) == 1
+    assert [(r["day"], r["n"]) for r in db.execute("SELECT day, n FROM story_line ORDER BY day")] == [
+        (day(6), 15),
+        (day(7), 15),
+    ]

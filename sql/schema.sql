@@ -204,7 +204,8 @@ CREATE TABLE IF NOT EXISTS story (
 	closed	date,					-- 같은 낱말로 다른 일이 시작된 날(그날부터 이 이야기는 빠진다)
 	UNIQUE (lead, opened)
 );
--- 이야기에 붙는 날짜별 한 줄. 고치거나 지우지 않는다. title 우리말 한 줄, headline 원제목, source 매체, n 그날 대표 낱말 건수
+-- 이야기에 붙는 날짜별 한 줄. 지우지 않고, 고치는 것은 하루 마감 때 그날 줄을 하루 전체 제목으로 다시 쓰는 한 번뿐이다(p는 그대로).
+-- title 우리말 한 줄, headline 원제목, source 매체, n 그날 대표 낱말 건수
 -- p: 이어 붙일 때 AI가 "같은 이야기"라고 답한 확률(첫 줄은 비어 있다)
 CREATE TABLE IF NOT EXISTS story_line (
 	story_id	bigint NOT NULL REFERENCES story(id),
@@ -224,6 +225,31 @@ ALTER TABLE story_line ADD COLUMN IF NOT EXISTS more jsonb;
 ALTER TABLE story_line ADD COLUMN IF NOT EXISTS tied jsonb;
 -- 10-K 인용이 정말 그 지표에 회사가 영향받는다고 말하는지 AI 판정. NULL = 판정 전(화면에 안 나간다), true만 선
 ALTER TABLE exposure ADD COLUMN IF NOT EXISTS verdict boolean;
+-- 15분마다(2026-12-07): 오늘(UTC) 지금까지 센 건수는 잠정(partial). UTC 자정 + 20분이 지난 첫 실행이 그날 전체를 다시 받아 확정 건수로 바꾼다
+ALTER TABLE term_day ADD COLUMN IF NOT EXISTS partial boolean NOT NULL DEFAULT false;
+-- 줄의 n을 센 낱말(이야기에 붙은 묶음의 대표 낱말일 수 있다). 마감 때 같은 낱말로 다시 센다. NULL = 15분마다 전에 쓴 줄(이야기의 대표 낱말)
+ALTER TABLE story_line ADD COLUMN IF NOT EXISTS term text;
+-- 받은 GDELT 분 파일(다시 받지 않게)과 그 안의 제목(i: 파일 안 순서). 어제 것까지만 둔다. 예: 2026-12-07 05:31 · 0 · cnbc.com · 'CoreWeave …' · https://…
+CREATE TABLE IF NOT EXISTS gal_minute (minute timestamp PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS gal_row (
+	minute	timestamp NOT NULL,
+	i		int NOT NULL,
+	domain	text NOT NULL,
+	title	text NOT NULL,
+	url		text NOT NULL,
+	PRIMARY KEY (minute, i)
+);
+-- 이야기를 만들며 그날 AI에게 물은 것과 답(같은 질문은 하루 한 번). kind: one(한 사건인지, key 묶음의 대표 낱말) ·
+-- same(대표 낱말이 다시 튄 이야기가 후속인지) · new(새 사실이 있는지, key 이야기 id) · join(묶음이 이야기의 후속인지, key 'id:대표 낱말') ·
+-- pair(같은 날 두 묶음, key 두 대표 낱말). one 말고는 하루 MAX_ASK번까지
+CREATE TABLE IF NOT EXISTS story_ask (
+	day		date NOT NULL,
+	kind	text NOT NULL,
+	key		text NOT NULL,
+	yes		boolean NOT NULL,
+	p		numeric,
+	PRIMARY KEY (day, kind, key)
+);
 
 -- 마일스톤 9: 관심 종목. 매일 `onto refresh`가 켜진 줄의 회사만 공시를 받는다.
 -- 빼기는 active = false(수집만 멈춘다. 모은 자료는 남는다). 예: 319201 · 2026-12-05 · '장비주 대표' · true

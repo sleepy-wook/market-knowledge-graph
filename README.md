@@ -257,13 +257,13 @@ uv run onto watch add KLAC --note "equipment"   # also: watch remove KLAC, watch
 uv run onto refresh
 ```
 
-To keep it current, run `flow-sync` every 15 minutes (FRED posts a release 20 to 40 minutes after it comes out, and daily series at different hours; `flock` skips a run while the last one is still going) and the other jobs once a day:
+To keep it current, run `flow-sync` and `story-sync` every 15 minutes and the other jobs once a day. FRED posts a release 20 to 40 minutes after it comes out, and daily series at different hours. `story-sync` counts today's headlines so far (UTC) and opens or continues a story as soon as a word spikes; the first run 20 minutes after UTC midnight reads the whole previous day again and replaces its counts and lines with the final ones. `flock` skips a run while the last one is still going:
 
 ```cron
 */15 * * * * cd ~/market-knowledge-graph && flock -n /tmp/onto-flow-sync.lock ~/.local/bin/uv run onto flow-sync >> flow-sync.log 2>&1
 45 6 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto minutes-sync >> minutes-sync.log 2>&1
 50 6 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto news-sync >> news-sync.log 2>&1
-55 6 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto story-sync >> story-sync.log 2>&1
+*/15 * * * * cd ~/market-knowledge-graph && flock -n /tmp/onto-story-sync.lock ~/.local/bin/uv run onto story-sync >> story-sync.log 2>&1
 10 7 * * 2-6 cd ~/market-knowledge-graph && ~/.local/bin/uv run onto sync-kis >> sync-kis.log 2>&1
 20 7 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto refresh >> refresh.log 2>&1
 30 7 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto ask >> ask.log 2>&1

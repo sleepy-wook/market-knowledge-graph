@@ -17,6 +17,10 @@
           지표 값 · 움직임이나 연준의 결정 · 발언을 직접 말하는 것을 AI가 고른다(tied: 그래프의 이야기 → 지표 · 연준 선, 인용 = 그 제목)
   사라짐  마지막 줄이 붙은 날부터 FADE_DAYS일이 지나면 그래프에서 빠진다(DB에는 남는다). 낱말 건수로 재면 concerns처럼
           늘 흔한 낱말을 대표로 둔 이야기가 사라지지 않는다
+  15분마다(sync_now, 2026-12-07)  오늘(UTC) 새로 올라온 분 파일만 받아 쌓고(collect), 오늘 지금까지의 제목을 위 규칙 그대로 센다.
+          기준을 넘으면 그때 이야기를 열고 · 잇는다. 오늘 건수는 잠정(partial). UTC 자정 + CLOSE_AFTER가 지난 첫 실행이 그날 전체를
+          다시 받아 확정 건수를 적고(마감), 그날 줄을 하루 전체 제목으로 다시 쓴다. 같은 질문은 하루 한 번(story_ask),
+          하루 상한(MAX_NEW · MAX_ASK)은 그날 모든 실행의 합. 평소(base)는 마감한 날로만 잰다
 
 AI가 하는 일: 두 제목 묶음이 같은 이야기(의 후속)인지 · 새 사실이 있는지 예/아니오, 제목들이 한 사건인지 예/아니오,
 제목들을 우리말 한 줄로 옮기고 다른 사실을 말하는 제목 고르기, 줄의 제목이 직접 말하는 지표 고르기.
@@ -31,7 +35,7 @@ import json
 import re
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 import requests
 from psycopg.types.json import Jsonb
@@ -41,7 +45,11 @@ from onto.flow import MEANING
 START = date(2026, 9, 1)
 SOURCE, SOURCE_URL = "GDELT", "https://www.gdeltproject.org/"
 GAL = "https://data.gdeltproject.org/gdeltv3/gal/{stamp}.gal.json.gz"
-USER_AGENT = "onto-story-sync/0.1 (reads the article list once a day)"
+USER_AGENT = "onto-story-sync/0.2 (reads new article list files every 15 minutes)"
+LATE = timedelta(minutes=30)  # 없던(404) 분 파일을 이만큼 동안은 다음 실행이 다시 본다(조금 늦게 올라오는 파일)
+CLOSE_AFTER = timedelta(
+    minutes=20
+)  # UTC 자정에서 이만큼 지난 첫 실행이 어제를 마감한다(그 전에는 오늘 것도 세지 않는다)
 
 PEAK_DAYS = 7  # 화면이 이야기를 줄 세울 때 보는 기간: 이 안에서 가장 크게 튄 날
 STORE_MIN = 5  # 이 건수부터 term_day에 적는다. 적히지 않은 날은 STORE_MIN - 1건으로 본다
@@ -181,14 +189,15 @@ class Gal:
         self.session = requests.Session()
         self.session.headers["User-Agent"] = USER_AGENT
 
-    def _file(self, stamp: str) -> list[tuple[str, str, str]]:
+    def _file(self, stamp: str) -> list[tuple[str, str, str]] | None:
+        """그 분의 제목들. 파일이 없으면(404) None."""
         for attempt in range(3):
             try:
                 r = self.session.get(GAL.format(stamp=stamp), timeout=60)
             except requests.RequestException:
                 continue
             if r.status_code == 404:
-                return []
+                return None
             if r.status_code == 200:
                 return parse_gal(r.content)
         raise RuntimeError(f"GDELT 기사 목록을 받지 못함: {stamp}")  # 반쯤 받은 날을 적지 않게 멈춘다
@@ -197,7 +206,19 @@ class Gal:
         t = datetime(day.year, day.month, day.day)
         stamps = [(t + timedelta(minutes=i)).strftime("%Y%m%d%H%M%S") for i in range(1440)]
         with ThreadPoolExecutor(self.workers) as pool:
-            return [row for rows in pool.map(self._file, stamps) for row in rows]
+            return [row for rows in pool.map(self._file, stamps) if rows for row in rows]
+
+    def minutes(self, at: list[datetime]) -> dict[datetime, list | None]:
+        """분마다 제목(없는 분은 None). 세 번 받지 못한 분은 빼고 돌려준다(다음 실행이 다시 받는다)."""
+
+        def one(t: datetime):
+            try:
+                return t, self._file(t.strftime("%Y%m%d%H%M%S"))
+            except RuntimeError:
+                return t, False
+
+        with ThreadPoolExecutor(self.workers) as pool:
+            return {t: rows for t, rows in pool.map(one, at) if rows is not False}
 
 
 def parse_gal(body: bytes) -> list[tuple[str, str, str]]:
@@ -213,6 +234,31 @@ def parse_gal(body: bytes) -> list[tuple[str, str, str]]:
         if (a.get("lang") or "").lower() in ("en", "english") and domain in OUTLETS and title and a.get("url"):
             rows.append((domain, title, a["url"]))
     return rows
+
+
+def collect(conn, gal, now: datetime) -> list[tuple[str, str, str]]:
+    """오늘(UTC) 0시부터 now까지 아직 받지 않은 분 파일을 받아 쌓고(gal_row), 오늘 쌓인 제목 전부를 분 순서로 돌려준다.
+    받은 분은 gal_minute에 적어 다시 받지 않는다. 없던 분(404)은 LATE가 지나야 적는다. 어제보다 오래된 것은 지운다.
+    gal.minutes(분들) -> {분: 제목들 또는 None}. 실패한 실행이 받은 것을 잃지 않게 여기서 커밋한다."""
+    start = datetime.combine(now.date(), time())
+    have = {r["minute"] for r in conn.execute("SELECT minute FROM gal_minute WHERE minute >= %s", (start,))}
+    todo = [start + timedelta(minutes=i) for i in range(int((now - start) / timedelta(minutes=1)))]
+    for t, rows in sorted(gal.minutes([t for t in todo if t not in have]).items()):
+        if rows is None and t > now - LATE:
+            continue
+        conn.execute("INSERT INTO gal_minute (minute) VALUES (%s)", (t,))
+        if rows:
+            conn.cursor().executemany(
+                "INSERT INTO gal_row (minute, i, domain, title, url) VALUES (%s, %s, %s, %s, %s)",
+                [(t, i, *r) for i, r in enumerate(rows)],
+            )
+    conn.execute("DELETE FROM gal_row WHERE minute < %s", (start - timedelta(days=1),))
+    conn.execute("DELETE FROM gal_minute WHERE minute < %s", (start - timedelta(days=1),))
+    conn.commit()
+    return [
+        (r["domain"], r["title"], r["url"])
+        for r in conn.execute("SELECT domain, title, url FROM gal_row WHERE minute >= %s ORDER BY minute, i", (start,))
+    ]
 
 
 def company_names(listing: dict) -> dict[str, tuple[int, str]]:
@@ -416,7 +462,8 @@ def _mine(day: dict, terms: list[str]) -> set[int]:
 def _write_line(conn, day: dict, when: date, story_id: int, lead: str, terms: list[str], where: set[int], p, llm,
                 judge, names: dict | None) -> int:  # fmt: skip
     """이야기에 그날 한 줄을 적는다: 우리말 한 줄 · 대표 제목 · 더 고른 제목(more) · 지표 판정(tied). 이름이 나온 회사도 붙인다.
-    n은 그날 대표 낱말 건수. 한 줄을 받지 못하면 적지 않고 0."""
+    n은 그날 lead(대표 낱말, 붙은 묶음이면 그 묶음의 것) 건수. lead는 term에 남아 마감이 같은 낱말로 다시 센다.
+    한 줄을 받지 못하면 적지 않고 0. 그날 줄이 이미 있으면 다시 쓴다(마감, p · term은 그대로)."""
     top = _headlines(day, terms, where, CANDIDATES)
     title, more = _line(llm, when, top)
     if not title:
@@ -425,11 +472,13 @@ def _write_line(conn, day: dict, when: date, story_id: int, lead: str, terms: li
     tied = _ties(judge, when, chosen)
     domain, head, url = top[0]
     conn.execute(
-        "INSERT INTO story_line (story_id, day, title, headline, source, url, n, p, extracted_by, more, tied) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        "INSERT INTO story_line (story_id, day, title, headline, source, url, n, p, extracted_by, more, tied, term) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (story_id, day) DO UPDATE SET "
+        "title = EXCLUDED.title, headline = EXCLUDED.headline, source = EXCLUDED.source, url = EXCLUDED.url, "
+        "n = EXCLUDED.n, extracted_by = EXCLUDED.extracted_by, more = EXCLUDED.more, tied = EXCLUDED.tied",
         (story_id, when, title, head, domain, url, len(day["at"].get(lead, ())), p, getattr(llm, "model", None),
          Jsonb([{"headline": h, "source": d, "url": u} for d, h, u in chosen[1:]]),
-         None if tied is None else Jsonb(tied)),
+         None if tied is None else Jsonb(tied), lead),
     )  # fmt: skip
     for cik, ticker in companies(day, names, terms, where):  # 이어진 날의 제목에 새로 이름이 나온 회사도 붙인다
         conn.execute(
@@ -451,9 +500,11 @@ def alive(conn, asof: date) -> list[dict]:
 
 def companies(day: dict, names: dict | None, terms: list[str], where: set[int]) -> list[tuple[int, str]]:
     """이야기의 회사: 묶인 낱말이 상장사 이름이거나, 그날 이야기 제목(where)의 WITH 이상에 이름이 나온 상장사.
-    소문자로 흔히 쓰는 낱말은 뺀다. day: count()의 결과."""
+    소문자로 흔히 쓰는 낱말은 뺀다. day: count()의 결과. names: company_names()의 결과, 또는 그것을 돌려주는 함수(이때 처음 부른다)."""
     if not names or not where:
         return []
+    if callable(names):
+        names = names()
     at = day["at"]
     often = [t for t in names if t not in terms and t in at and len(at[t] & where) >= WITH * len(where)]
     found = [names[t] for t in [*terms, *sorted(often)] if t in names and day["lower"][t] / len(at[t]) < LOWER]
@@ -537,36 +588,79 @@ def recheck(conn, read, llm, judge, today: date, days: int = RECHECK_DAYS, names
     return n
 
 
-def _one_day(conn, when: date, rows: list, llm, judge, names: dict | None, n: dict) -> None:
-    """하루치: 낱말 건수를 적고, 살아 있는 이야기를 잇고, 새 이야기를 연다."""
+def _one_day(conn, when: date, rows: list, llm, judge, names, n: dict, partial: bool = False) -> None:
+    """하루치: 낱말 건수를 적고, 살아 있는 이야기를 잇고, 새 이야기를 연다.
+    partial: 오늘 지금까지의 제목(15분마다). 건수를 잠정으로 적고, 그날 줄이 이미 있는 이야기에는 줄을 쓰지 않는다.
+    아니면 하루 전체(마감): 확정 건수를 적고, 그날 앞선 실행이 쓴 줄을 하루 전체 제목으로 다시 쓴다.
+    같은 질문은 그날 한 번만 AI에게 묻고(story_ask), 하루 상한(MAX_NEW · MAX_ASK)은 그날 모든 실행의 합이다."""
     day = count(rows)
     at = day["at"]
     before = [
         r["day"]
         for r in conn.execute(
-            "SELECT DISTINCT day FROM term_day WHERE day < %s ORDER BY day DESC LIMIT %s", (when, BASE_DAYS)
+            "SELECT DISTINCT day FROM term_day WHERE day < %s AND NOT partial ORDER BY day DESC LIMIT %s",
+            (when, BASE_DAYS),
         )
     ]
+    conn.execute("DELETE FROM term_day WHERE day = %s AND partial", (when,))
     conn.cursor().executemany(
-        "INSERT INTO term_day (term, day, n) VALUES (%s, %s, %s)",
-        [(t, when, len(w)) for t, w in at.items() if len(w) >= STORE_MIN],
+        "INSERT INTO term_day (term, day, n, partial) VALUES (%s, %s, %s, %s)",
+        [(t, when, len(w), partial) for t, w in at.items() if len(w) >= STORE_MIN],
     )
     if len(before) < MIN_BASE_DAYS:
         return
     base = _past(conn, before, [t for t, w in at.items() if len(w) >= MIN_N])
+    # 그날 앞선 실행이 연 이야기와 물은 횟수(하루 상한은 그날 모든 실행의 합)
+    today = conn.execute("SELECT * FROM story WHERE opened = %s AND closed IS NULL ORDER BY id", (when,)).fetchall()
+    asked = conn.execute(
+        "SELECT count(*) AS c FROM story_ask WHERE day = %s AND kind <> 'one'", (when,)
+    ).fetchone()["c"]  # fmt: skip
+    start, written = asked, set()  # 이 실행이 줄을 쓴 이야기
+
+    def once(kind: str, key: str, ask, *args, capped: bool = True) -> tuple[bool, float | None] | None:
+        """ask(*args)를 그날 한 번만 묻는다(답을 story_ask에 적는다). ask는 (예/아니오, p) 또는 예/아니오만 돌려준다.
+        capped: 하루 MAX_ASK를 다 썼으면 묻지 않고 None. 답이 깨지면(ValueError) 적지 않고 그대로 올린다(다음 실행이 다시 묻는다)."""
+        nonlocal asked
+        r = conn.execute(
+            "SELECT yes, p FROM story_ask WHERE day = %s AND kind = %s AND key = %s", (when, kind, key)
+        ).fetchone()
+        if r:
+            return r["yes"], None if r["p"] is None else float(r["p"])
+        if capped and asked >= MAX_ASK:
+            return None
+        answer = ask(*args)
+        yes, p = answer if isinstance(answer, tuple) else (answer, None)
+        conn.execute(
+            "INSERT INTO story_ask (day, kind, key, yes, p) VALUES (%s, %s, %s, %s, %s)", (when, kind, key, yes, p)
+        )
+        asked += kind != "one"
+        return yes, p
 
     def heads(terms: list[str], where: set[int]) -> list[str]:
         return [t for _, t, _ in _headlines(day, terms, where, 3)]
 
+    def has_line(story_id: int) -> bool:
+        return bool(
+            conn.execute("SELECT 1 FROM story_line WHERE story_id = %s AND day = %s", (story_id, when)).fetchone()
+        )
+
     def add_line(story_id: int, lead: str, terms: list[str], where: set[int], p: float | None) -> int:
-        return _write_line(conn, day, when, story_id, lead, terms, where, p, llm, judge, names)
+        if has_line(story_id):
+            return 0  # 그날 줄이 이미 있다(앞선 실행 · 이 실행). 마감이 끝에서 하루 전체 제목으로 다시 쓴다
+        wrote = _write_line(conn, day, when, story_id, lead, terms, where, p, llm, judge, names)
+        if wrote:
+            written.add(story_id)
+        return wrote
 
     def open_story(lead: str, terms: list[str], where: set[int], normal: int) -> int:
         tied = companies(day, names, terms, where)
         row = conn.execute(
-            "INSERT INTO story (lead, terms, opened, base, ciks, tickers) VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+            "INSERT INTO story (lead, terms, opened, base, ciks, tickers) VALUES (%s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (lead, opened) DO NOTHING RETURNING id",
             (lead, terms, when, normal, [cik for cik, _ in tied], [t for _, t in tied]),
         ).fetchone()
+        if row is None:
+            return 0
         if add_line(row["id"], lead, terms, where, None):
             return 1
         conn.execute("DELETE FROM story WHERE id = %s", (row["id"],))  # 한 줄을 받지 못한 이야기는 만들지 않는다
@@ -574,7 +668,7 @@ def _one_day(conn, when: date, rows: list, llm, judge, names: dict | None, n: di
 
     # 이어 가기: 살아 있는 이야기의 대표 낱말이 다시 튄 날, 또는 이야기 낱말 2개 이상이 든 제목이 MIN_N건 이상인 날에만 AI에게 묻는다
     held: set[str] = set()  # 살아 있는 이야기가 쥐고 있는 낱말(이 낱말로는 새 이야기를 열지 않는다)
-    living, asked = [], 0  # 오늘도 살아 있는 이야기(닫힌 것 제외), 같은지 물은 횟수
+    living = []  # 오늘도 살아 있는 이야기(닫힌 것 제외)
 
     def last_of(story_id: int) -> tuple[date, list[str]]:
         rows = conn.execute(
@@ -589,6 +683,9 @@ def _one_day(conn, when: date, rows: list, llm, judge, names: dict | None, n: di
         (when, when, [s["id"] for s in was_alive]),
     )
     for s in was_alive:
+        if s["closed"] == when:  # 그날 앞선 실행이 닫은 이야기(같은 낱말의 다른 일이 열렸다)
+            held |= set(s["terms"])
+            continue
         lead, here = s["lead"], len(at.get(s["lead"], ()))
         recent = _past(conn, before[:RESPIKE_DAYS], [lead])[lead]
         if here >= MIN_N and here >= KEEP * (s["base"] + 1) and here >= RESPIKE * recent:
@@ -597,8 +694,7 @@ def _one_day(conn, when: date, rows: list, llm, judge, names: dict | None, n: di
             share = {t: len(w & at[lead]) for t, w in at.items() if t != lead and len(w) >= MIN_N}
             terms = [lead] + sorted((t for t in share if share[t] >= OVERLAP * here), key=lambda t: (-share[t], t))[:4]
             was, old = last_of(s["id"])
-            same, p = _same(judge, was, when, old, heads(terms, at[lead]))
-            asked += 1
+            same, p = once("same", str(s["id"]), _same, judge, was, when, old, heads(terms, at[lead]), capped=False)
             if same:
                 n["lines"] += add_line(s["id"], lead, terms, at[lead], p)
             else:  # 같은 낱말의 다른 일: 옛 이야기를 닫고 그 낱말로 새 이야기를 연다(평소는 옛 이야기의 것 그대로)
@@ -606,19 +702,23 @@ def _one_day(conn, when: date, rows: list, llm, judge, names: dict | None, n: di
                 n["stories"] += open_story(lead, terms, at[lead], s["base"])
                 held |= set(s["terms"]) | set(terms)
                 continue
-        elif asked < MAX_ASK and len(mine := _mine(day, s["terms"])) >= MIN_N:
+        elif len(mine := _mine(day, s["terms"])) >= MIN_N and not has_line(s["id"]):
+            # 그날 줄이 이미 있으면 새 사실을 묻지 않는다(줄을 더 붙일 수 없다. 앞선 실행에서 묶음이 붙어 낱말이 늘어난 날)
             was, old = last_of(s["id"])
-            yes, p = _new(judge, was, when, old, heads(s["terms"], mine))
-            asked += 1
-            if yes:
-                n["lines"] += add_line(s["id"], lead, s["terms"], mine, p)
+            got = once("new", str(s["id"]), _new, judge, was, when, old, heads(s["terms"], mine))
+            if got and got[0]:
+                n["lines"] += add_line(s["id"], lead, s["terms"], mine, got[1])
+        held |= set(s["terms"])
+        living.append(s)
+    for s in today:  # 그날 앞선 실행이 연 이야기: 그 낱말로 다시 열지 않고, 닿는 묶음은 후속인지 묻는다
         held |= set(s["terms"])
         living.append(s)
 
     # 거르기: 낱말만 같고 한 사건이 아닌 묶음(play · earnings)은 버린다
     found = []
     for c in [c for c in clusters(day, base) if not held & set(c["terms"])][: MAX_NEW * 2]:
-        if _one(judge, when, c["terms"], [t for _, t, _ in _headlines(day, c["terms"], c["titles"])]):
+        shown = [t for _, t, _ in _headlines(day, c["terms"], c["titles"])]
+        if once("one", c["lead"], _one, judge, when, c["terms"], shown, capped=False)[0]:
             found.append(c)
         else:
             n["dropped"] += 1
@@ -635,16 +735,14 @@ def _one_day(conn, when: date, rows: list, llm, judge, names: dict | None, n: di
     for c in found[:]:
         near = sorted(living, key=lambda s: touch(c, s), reverse=True)[:2]
         for s in [s for s in near if any(touch(c, s))]:
-            if asked >= MAX_ASK:
-                break
             was, old = last_of(s["id"])
-            same, p = _same(judge, was, when, old, heads(c["terms"], c["titles"]))
-            asked += 1
-            if same:
+            got = once("join", f"{s['id']}:{c['lead']}", _same, judge, was, when, old, heads(c["terms"], c["titles"]))
+            if got is None:
+                break
+            if got[0]:  # 그날 줄이 이미 있으면 낱말만 더한다
                 s["terms"] = s["terms"] + [t for t in c["terms"] if t not in s["terms"]]
                 conn.execute("UPDATE story SET terms = %s WHERE id = %s", (s["terms"], s["id"]))
-                if last_of(s["id"])[0] != when:  # 오늘 이미 붙인 줄이 있으면 낱말만 더한다
-                    n["lines"] += add_line(s["id"], c["lead"], c["terms"], c["titles"], p)
+                n["lines"] += add_line(s["id"], c["lead"], c["terms"], c["titles"], got[1])
                 found.remove(c)
                 break
 
@@ -655,28 +753,44 @@ def _one_day(conn, when: date, rows: list, llm, judge, names: dict | None, n: di
         while j < len(found):
             a, b = found[i], found[j]
             near = a["titles"] & b["titles"] or a["lead"].startswith(b["lead"]) or b["lead"].startswith(a["lead"])
-            if near and asked < MAX_ASK:
-                asked += 1
-                if _same(judge, when, when, heads(a["terms"], a["titles"]), heads(b["terms"], b["titles"]))[0]:
-                    a["terms"] = sorted(set(a["terms"]) | set(b["terms"]), key=lambda t: (-len(at[t]), t))
-                    a["titles"] |= b["titles"]
-                    a["lead"] = max(a["lead"], b["lead"], key=lambda t: (len(at[t]), t))
-                    del found[j]
-                    continue
+            pair = " ".join(sorted((a["lead"], b["lead"])))
+            got = near and once(
+                "pair", pair, _same, judge, when, when, heads(a["terms"], a["titles"]), heads(b["terms"], b["titles"])
+            )
+            if got and got[0]:
+                a["terms"] = sorted(set(a["terms"]) | set(b["terms"]), key=lambda t: (-len(at[t]), t))
+                a["titles"] |= b["titles"]
+                a["lead"] = max(a["lead"], b["lead"], key=lambda t: (len(at[t]), t))
+                del found[j]
+                continue
             j += 1
         i += 1
-    n["asked"] += asked
+    n["asked"] += asked - start
 
-    for c in sorted(found, key=lambda c: (-len(c["titles"]), c["lead"]))[:MAX_NEW]:
+    room = MAX_NEW - len(today)  # 하루 MAX_NEW개에서 그날 앞선 실행이 연 만큼 뺀다
+    for c in sorted(found, key=lambda c: (-len(c["titles"]), c["lead"]))[: max(0, room)]:
         n["stories"] += open_story(c["lead"], c["terms"], c["titles"], base[c["lead"]])
 
+    # 마감: 그날 앞선 실행이 쓴 줄을 하루 전체 제목으로 다시 쓴다. n은 그 줄을 쓴 낱말(term)로 다시 센다(붙은 묶음의 낱말일 수 있다).
+    # 그날 닫힌 이야기의 줄은 화면에 안 나가니 다시 쓰지 않는다
+    if not partial:
+        for s in conn.execute(
+            "SELECT s.id, coalesce(l.term, s.lead) AS term, s.terms FROM story_line l JOIN story s ON s.id = l.story_id "
+            "WHERE l.day = %s AND (s.closed IS NULL OR s.closed > l.day) ORDER BY s.id",
+            (when,),
+        ).fetchall():
+            where = at.get(s["term"], set()) | _mine(day, s["terms"])
+            if s["id"] not in written and where:
+                _write_line(conn, day, when, s["id"], s["term"], s["terms"], where, None, llm, judge, names)
 
-def sync(conn, read, llm, today: date, since: date = START, names: dict | None = None, judge=None) -> dict:
-    """since부터 어제까지, 아직 세지 않은 날의 제목을 받아 낱말을 세고 이야기를 만들거나 잇는다. 두 번 돌려도 늘지 않는다.
-    names: company_names()의 결과(없으면 회사를 붙이지 않는다). judge: 예/아니오(같은 이야기인지 · 한 사건인지)를 묻는 AI(없으면 llm).
-    돌려주는 값: {"days", "stories", "lines", "asked", "dropped"} 새로 센 날 · 새 이야기 · 이어 붙인 줄 · 같은지 물은 횟수 · 한 사건이 아니라 버린 묶음."""
+
+def sync(conn, read, llm, today: date, since: date = START, names=None, judge=None) -> dict:
+    """since부터 today 전날까지, 아직 마감하지 않은 날의 제목을 하루 전체 받아 낱말을 세고 이야기를 만들거나 잇는다(마감).
+    두 번 돌려도 늘지 않는다. names: company_names()의 결과, 또는 그것을 돌려주는 함수(줄을 쓸 때 처음 부른다. 없으면 회사를 붙이지 않는다).
+    judge: 예/아니오(같은 이야기인지 · 한 사건인지)를 묻는 AI(없으면 llm).
+    돌려주는 값: {"days", "stories", "lines", "asked", "dropped"} 마감한 날 · 새 이야기 · 이어 붙인 줄 · 같은지 물은 횟수 · 한 사건이 아니라 버린 묶음."""
     n = dict.fromkeys(("days", "stories", "lines", "asked", "dropped"), 0)
-    done = {r["day"] for r in conn.execute("SELECT DISTINCT day FROM term_day")}
+    done = {r["day"] for r in conn.execute("SELECT DISTINCT day FROM term_day WHERE NOT partial")}
     when = since
     while when < today:
         if when not in done and (rows := read(when)):
@@ -687,21 +801,40 @@ def sync(conn, read, llm, today: date, since: date = START, names: dict | None =
     return n
 
 
+def sync_now(conn, gal, llm, now: datetime, since: date = START, names=None, judge=None) -> dict:
+    """15분마다: UTC 자정 + CLOSE_AFTER가 지난 날까지 마감하고(sync), 오늘(UTC) 지금까지의 제목으로 이야기를 열고 잇는다.
+    now: UTC 시각(시간대 없는 datetime). gal: 하루치 gal(day)와 분 단위 gal.minutes(분들)를 둘 다 받는다(Gal).
+    자정 + CLOSE_AFTER 전에는 어제를 마감하기 전이라 오늘 것도 세지 않는다(마감 전 날과 오늘이 같은 낱말로 따로 열리지 않게).
+    이미 마감된 날(하루 한 번 돌던 옛 코드가 UTC 하루가 끝나기 전에 센 날)도 세지 않는다.
+    돌려주는 값: sync의 값(오늘 것 포함) + "titles"(오늘 지금까지 센 제목 수, 세지 않았으면 0)."""
+    closed = (now - CLOSE_AFTER).date()
+    n = sync(conn, gal, llm, closed, since, names, judge)
+    done = conn.execute("SELECT 1 FROM term_day WHERE day = %s AND NOT partial LIMIT 1", (now.date(),)).fetchone()
+    rows = collect(conn, gal, now) if closed == now.date() >= since and not done else []
+    if rows:
+        _one_day(conn, now.date(), rows, llm, judge or llm, names or {}, n, partial=True)
+        conn.commit()
+    return {**n, "titles": len(rows)}
+
+
 def read(conn, asof: date) -> list[dict]:
     """asof에 살아 있는 이야기들(그래프의 점이 된다). 모든 값은 그날까지 적힌 것만으로 계산한다.
-    [{"id", "lead", "terms", "opened", "hot", "base", "n"(마지막으로 센 날의 건수), "size"(n ÷ (base + 1)),
-      "peak"(지난 PEAK_DAYS일 중 가장 많이 센 날 ÷ (base + 1). 화면이 이야기를 줄 세우는 값),
+    [{"id", "lead", "terms", "opened", "hot", "base", "n"(마지막으로 마감한 날의 건수. 그 뒤에 연 이야기는 연 날 지금까지의 건수),
+      "size"(n ÷ (base + 1)), "peak"(지난 PEAK_DAYS일 중 가장 많이 센 날 ÷ (base + 1). 마감 전 건수도 넣는다. 화면이 이야기를 줄 세우는 값),
       "tickers" · "ciks"(묶인 낱말 중 상장사), "spark": [[날, 건수]],
-      "lines": [{"day", "title", "headline", "source", "url", "n", "p", "more"(더 고른 제목들 또는 None), "tied"({점 id: 제목 번호} 또는 None)}]}]"""
-    last = conn.execute("SELECT max(day) AS d FROM term_day WHERE day <= %s", (asof,)).fetchone()["d"]
+      "lines": [{"day", "title", "headline", "source", "url", "n", "p", "more"(더 고른 제목들 또는 None), "tied"({점 id: 제목 번호} 또는 None)}]}]
+    마감 전 건수(partial)는 마감 뒤에 연 이야기의 n · spark에만 쓴다: 어제부터 이어진 이야기가 UTC 자정마다 줄어 보이지 않게."""
+    last = conn.execute("SELECT max(day) AS d FROM term_day WHERE day <= %s AND NOT partial", (asof,)).fetchone()["d"]
     out = []
     for s in alive(conn, asof):
-        spark = conn.execute(
-            "SELECT day, n FROM term_day WHERE term = %s AND day >= %s AND day <= %s ORDER BY day",
+        fresh = last is None or s["opened"] > last
+        counted = conn.execute(
+            "SELECT day, n, partial FROM term_day WHERE term = %s AND day >= %s AND day <= %s ORDER BY day",
             (s["lead"], s["opened"] - timedelta(days=BASE_DAYS * 2), asof),
         ).fetchall()
-        now = next((r["n"] for r in spark if r["day"] == last), 0)
-        top = max((r["n"] for r in spark if r["day"] > asof - timedelta(days=PEAK_DAYS)), default=0)
+        spark = [r for r in counted if fresh or not r["partial"]]
+        now = next((r["n"] for r in spark if r["day"] == (s["opened"] if fresh else last)), 0)
+        top = max((r["n"] for r in counted if r["day"] > asof - timedelta(days=PEAK_DAYS)), default=0)
         lines = conn.execute(
             "SELECT day, title, headline, source, url, n, p, more, tied FROM story_line "
             "WHERE story_id = %s AND day <= %s ORDER BY day",

@@ -257,13 +257,13 @@ uv run onto watch add KLAC --note "equipment"   # also: watch remove KLAC, watch
 uv run onto refresh
 ```
 
-최신 상태를 유지하려면 `flow-sync`는 15분마다, 나머지 작업은 하루에 한 번 돌린다. FRED는 발표 20~40분 뒤에 값을 올리고, 일간 지표는 지표마다 올리는 시각이 다르다. `flock`은 앞 실행이 아직 돌고 있으면 그 차례를 건너뛴다.
+최신 상태를 유지하려면 `flow-sync`와 `story-sync`는 15분마다, 나머지 작업은 하루에 한 번 돌린다. FRED는 발표 20~40분 뒤에 값을 올리고, 일간 지표는 지표마다 올리는 시각이 다르다. `story-sync`는 오늘(UTC) 지금까지의 기사 제목을 세어 낱말이 튀면 그때 이야기를 열거나 잇고, UTC 자정 20분 뒤 첫 실행이 어제 하루 전체를 다시 읽어 건수와 줄을 확정한다. `flock`은 앞 실행이 아직 돌고 있으면 그 차례를 건너뛴다.
 
 ```cron
 */15 * * * * cd ~/market-knowledge-graph && flock -n /tmp/onto-flow-sync.lock ~/.local/bin/uv run onto flow-sync >> flow-sync.log 2>&1
 45 6 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto minutes-sync >> minutes-sync.log 2>&1
 50 6 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto news-sync >> news-sync.log 2>&1
-55 6 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto story-sync >> story-sync.log 2>&1
+*/15 * * * * cd ~/market-knowledge-graph && flock -n /tmp/onto-story-sync.lock ~/.local/bin/uv run onto story-sync >> story-sync.log 2>&1
 10 7 * * 2-6 cd ~/market-knowledge-graph && ~/.local/bin/uv run onto sync-kis >> sync-kis.log 2>&1
 20 7 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto refresh >> refresh.log 2>&1
 30 7 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto ask >> ask.log 2>&1
