@@ -1,6 +1,7 @@
 """마일스톤 2: 매매 계획 장부(P1~P5). Postgres(ONTO_TEST_DSN)가 필요하다."""
 
 import asyncio
+import json
 import os
 from datetime import date
 
@@ -134,5 +135,6 @@ def test_p5_public_page_has_no_amounts(server):
         "bought", "sold", "remaining_pct", "return_pct", "exit", "events",
     }  # fmt: skip  수량(shares)은 없다
     assert set(p["events"][1]) == {"happened", "kind", "changes", "price", "note", "weight"}  # 수량(qty) 대신 비중
-    assert p["events"][1]["weight"] == 100 and "40" not in web.get("/api/plans").text
+    shown = {k: v for k, v in web.get("/api/plans").json().items() if k != "health"}  # 점검 줄의 "07:40"은 수량이 아니다
+    assert p["events"][1]["weight"] == 100 and "40" not in json.dumps(shown, ensure_ascii=False)
     assert web.post("/api/plans").status_code == 405  # 공개 주소로는 읽기만

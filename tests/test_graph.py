@@ -191,6 +191,21 @@ def test_a8_a_story_tied_to_an_indicator_that_moved_this_week_goes_on_top(db, wo
     assert nodes["series:y2"]["week"]["pct"] is None  # 단위가 %인 지표는 %p(변화)만
 
 
+def test_a10_only_stories_with_news_this_week_or_loud_words_are_now(db, world):
+    fresh = a_story(db, "openai", "2026-11-01", {"2026-11-01": 30, "2026-12-01": 40})  # 12-01에 새 소식
+    db.execute("UPDATE story_line SET title = '첫 소식' WHERE day = '2026-11-01'")
+    loud = a_story(db, "nvidia", "2026-11-10", {"2026-11-10": 20}, base=4)  # 새 소식은 없지만 낱말이 평소의 10배
+    quiet = a_story(db, "disney", "2026-11-17", {"2026-11-17": 20}, base=4)  # 새 소식 없고 평소의 2배
+    stale = a_story(db, "btc", "2026-11-15", {"2026-11-15": 20}, base=4)  # 비트코인이 크게 움직였어도 조용한 이야기
+    db.cursor().executemany("INSERT INTO term_day (term, day, n) VALUES (%s, %s, %s)",
+                            [("nvidia", "2026-12-02", 50), ("disney", "2026-12-01", 10), ("btc", "2026-12-02", 10)])  # fmt: skip
+    nodes, _ = at(db, "2026-12-03")
+    assert (nodes[fresh]["now"], nodes[fresh]["label"], nodes[fresh]["last"]) == (True, "openai 이야기", date(2026, 12, 1))
+    assert nodes[loud]["now"] and nodes[loud]["peak"] == 10
+    assert not nodes[quiet]["now"] and nodes[quiet]["peak"] == 2 and nodes[quiet]["last"] == date(2026, 11, 17)
+    assert nodes["series:btc"]["week"]["move"] >= graph.MOVED and not nodes[stale]["now"] and not nodes[stale]["top"]
+
+
 def test_a9_only_the_schedule_of_the_next_seven_days_is_on_the_map(db, world):
     db.execute("DELETE FROM upcoming")
     db.execute("INSERT INTO upcoming (kind, day, title, url) VALUES ('fomc', '2026-12-09', 'FOMC 결정', %s)",

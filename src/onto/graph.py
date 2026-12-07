@@ -26,6 +26,7 @@ BIG_STORY = 5  # 이야기의 크기(평소의 몇 배)가 이만큼이면 움�
 WEEK = 7  # 일간 지표의 짧은 움직임을 재는 기간(날). 월간 지표는 재지 않는다
 MOVED = 0.5  # 7일 움직임이 이만큼(평소 7일 움직임의 1.5배)이면 그 지표와 이어진 이야기를 맨 위로
 SOON = 7  # asof부터 이만큼(날) 안의 일정(FOMC)을 지도 맨 위에
+LOUD = 3  # 이야기의 낱말이 지난 7일 중 하루라도 평소의 이 배수 이상 나오면, 새 소식이 없어도 지금 이야기
 FILING_DAYS = 90  # 회사 공시 속보(8-K)가 남는 기간
 # 8-K 항목 번호 → 점 이름(앞에 있는 것이 먼저). 주총 표결(5.07)과 첨부(9.01)만 있는 공시는 점이 되지 않는다
 FILING_ITEMS = {"2.02": "실적 발표", "2.01": "인수 · 매각", "1.01": "중요 계약", "5.02": "임원 교체"}
@@ -94,7 +95,9 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
     {"asof", "first", "last", "nodes": [{"id", "type", "label", "score", "parts": {"links", "move", "recent"}, ...}],
      "upcoming": [{"kind", "day", "title", "url"}](asof부터 SOON일 안의 일정),
      "links": [{"from", "to", "kind", "strength", "pull"(세기 × 흐림), "stated", "quote", "verified", "source", "url"}]}
-    type: indicator · fed · event · company · listed(이야기 제목에 이름이 나온 상장사. 공시는 받지 않았다) · customer · filing(8-K) · story(낱말 묶음: size · peak · n · base · tickers · spark · lines · moved · moved_by · top).
+    type: indicator · fed · event · company · listed(이야기 제목에 이름이 나온 상장사. 공시는 받지 않았다) · customer · filing(8-K) · story(낱말 묶음: size · peak · n · base · tickers · spark · lines · last · now · moved · moved_by · top).
+    이야기의 now: 지난 WEEK일 안에 새 소식(줄)이 붙었거나 낱말이 평소의 LOUD배 이상 나온 것(아니면 조용해진 이야기).
+    top: now이면서 이어진 일간 지표의 7일 움직임이 MOVED 이상.
     지표의 week: 일간 지표의 지난 WEEK일 {move(0~1), change, pct}, 월간 지표는 None.
     kind: fed(성명: AI가 뽑은 원인 · 결정 문장 · 지표 이름이 나온 문장) · law(연준법 2A조의 목표) · article(기사 · 사건 목록) · customer · exposure(10-K) · filing(이 회사의 공시)
           · story(이야기의 낱말이 지표 이름이거나 이야기에 붙은 회사가 그래프의 회사. "match"에 그 낱말 · 티커).
@@ -144,11 +147,12 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
                           "url": e["url"], "quote": e["quote"], "via": e["via"]}  # fmt: skip
             own[ref] = e["happened"]
 
-    # 점: 이야기(story.py). 이름은 첫 줄, 날짜는 생긴 날. 크기 · 살아 있음은 그날까지 센 건수로 계산한 것
+    # 점: 이야기(story.py). 이름은 가장 최근 줄(첫 줄이면 한 달 전 일이 제목이 된다), 날짜는 생긴 날, last는 마지막 줄의 날.
+    # 크기 · 살아 있음은 그날까지 센 건수로 계산한 것
     stories = story.read(conn, asof)
     for s in stories:
         ref = f"story:{s['id']}"
-        nodes[ref] = {"type": "story", "label": s["lines"][0]["title"], "date": s["opened"], "size": s["size"],
+        nodes[ref] = {"type": "story", "label": s["lines"][-1]["title"], "date": s["opened"], "last": s["hot"], "size": s["size"],
                       "peak": s["peak"], "n": s["n"], "base": s["base"], "tickers": s["tickers"], "spark": s["spark"], "lines": s["lines"],
                       "source": story.SOURCE, "url": story.SOURCE_URL}  # fmt: skip
         own[ref] = s["hot"]
@@ -227,11 +231,13 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
             said = match if to in STORY_WORDS else [nodes[to].get("name", s["lead"]).split()[0].lower()]
             x = ([x for x in s["lines"] if any(w in x["headline"].lower() for w in said)] or s["lines"])[-1]
             link(ref, to, "story", 1, 1, x["day"], x["headline"], True, x["source"], x["url"], match=match[0])
+        # 지금 이야기: 지난 7일 안에 새 소식이 붙었거나 낱말이 평소의 LOUD배 이상. 조용해진 이야기는 30일 동안 남아도 화면이 접는다
+        nodes[ref]["now"] = s["hot"] > asof - timedelta(days=WEEK) or s["peak"] >= LOUD
         # 움직인 이야기: 지난 7일 제목이 있고(peak > 0), 이어진 일간 지표 중 7일 움직임이 가장 큰 것(원인이라고 잇지 않는다)
         moved = max(((nodes[to]["week"]["move"], to) for to, match in ends
                      if match and to.startswith("series:") and to in nodes and nodes[to].get("week")), default=(0.0, None))  # fmt: skip
         nodes[ref]["moved"], nodes[ref]["moved_by"] = moved if s["peak"] > 0 else (0.0, None)
-        nodes[ref]["top"] = s["peak"] > 0 and moved[0] >= MOVED
+        nodes[ref]["top"] = nodes[ref]["now"] and s["peak"] > 0 and moved[0] >= MOVED
 
     # 선: 10-K. 회사마다 그날 기준 가장 최근 10-K에서 뽑은 것만
     for table in ("relation", "exposure"):

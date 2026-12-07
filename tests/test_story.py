@@ -212,7 +212,7 @@ def test_6_7_a_story_exists_only_between_its_first_day_and_thirty_days_after_its
     assert node(day(5)) is None  # 생기기 전
     at7, at8 = node(day(7)), node(day(8))
     assert (at7["n"], at7["size"], at7["base"]) == (20, 4.0, 4)  # 크기 = 20 ÷ (4 + 1)
-    assert (at8["n"], at8["size"]) == (6, 1.2) and at7["label"] == at8["label"] == at7["lines"][0]["title"]
+    assert (at8["n"], at8["size"]) == (6, 1.2) and at7["label"] == at8["label"] == at7["lines"][-1]["title"]
     assert at7["source"] == "GDELT" and at7["lines"][0]["url"].startswith("https://") and at7["spark"][-1][1] == 20
     # 마지막 줄은 06(생긴 날). 07의 20건은 높지만 다시 튄 것(직전 3일 최대의 1.5배)이 아니라 줄이 없다
     assert node(day(6) + timedelta(days=29)) is not None and node(day(6) + timedelta(days=30)) is None

@@ -53,6 +53,8 @@ html, body { background: var(--deep); height: 100%; overflow: hidden; }
 .it.company { color: #d6e4ff; font: 600 17.5px/1.4 var(--serif); } .it.listed { color: #9db9ee; font-weight: 600; }
 .it.customer, .it.filing { color: #b9c8e8; font-size: 12.5px; }
 .col .sub, .col .more { font: 400 11.5px/1.6 var(--sans); color: var(--dim); margin: 6px 0 2px; white-space: nowrap; }
+.col .more.fold { background: none; border: 0; padding: 0; text-align: left; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.col .more.fold:hover, .col .more.fold:focus-visible { color: var(--ink); }
 #view[data-mode="all"] .it { opacity: 1; }
 #view[data-mode="play"] .it:not(.lit), #view[data-mode="pick"] .it:not(.lit) { opacity: .2; }
 #view.flat .it.lit { opacity: 1; } #view.flat .it.lit:is(.fed, .indicator, .company, .listed) { box-shadow: 0 0 14px rgba(246, 220, 143, .28); border-color: currentColor; }
@@ -516,7 +518,7 @@ async function draw() {
   const wires = mk("svg"), cols = el("div", "cols"); wires.setAttribute("class", "wires");
   box.classList.add("flat"); box.removeAttribute("aria-hidden"); box.append(wires, cols);
   const HUE = { news: "#ff9b80", ind: "#f6dc8f", co: "#a9c8ff" };
-  let items = new Map(), lit = new Set(), fresh = new Map(), more = null, rest = [], lists = [];
+  let items = new Map(), lit = new Set(), fresh = new Map(), more = null, rest = [], lists = [], fold = null, quiet = [], open = false;
 
   function build(data) {
     const thin = narrow(), nodes = data.nodes, by = (...t) => nodes.filter((n) => t.includes(n.type));
@@ -525,24 +527,26 @@ async function draw() {
     const rank = new Map([...inds, ...firms, ...listed].map((n, i) => [n.id, i])), says = (n) => { const l = data.links.find((l) => l.from === n.id && rank.has(l.to)); return l ? rank.get(l.to) : 999; };
     const rows = Math.max(5, Math.floor((box.clientHeight - (thin ? 30 : 48)) / (thin ? 19.5 : 22.4)));
     const pick = (list, n) => list.slice(0, n).sort((a, b) => says(a) - says(b) || b.score - a.score).concat(list.slice(n));  // 보이는 것은 자기가 가리키는 마디 차례로: 선이 덜 엇갈린다
-    // 이야기: 이어진 지표가 이번 주 크게 움직인 것(top)이 맨 위, 그다음 지난 7일 중 가장 크게 튄 정도(peak) 순
+    // 이야기: 이어진 지표가 이번 주 크게 움직인 것(top)이 맨 위, 그다음 지난 7일 중 가장 크게 튄 정도(peak) 순.
+    // 지금 이야기(now: 7일 안 새 소식이거나 낱말이 평소의 3배 이상)만 펼치고, 조용해진 이야기는 접는다(누르면 펼침)
     const stories = by("story").sort((a, b) => (b.top === true) - (a.top === true) || (b.peak ?? b.size) - (a.peak ?? a.size));
+    const live = stories.filter((n) => n.now !== false), still = stories.filter((n) => n.now === false);
     // 위키백과 사건: 지난 30일 안에 선이 이어진 것만 펼친다(최근 것부터). 나머지는 접어 둔 개수로만
     const ago = (d) => Math.round((Date.parse(data.asof) - Date.parse(d)) / 864e5), events = by("event");
     const shown = events.filter((n) => tied.has(n.id) && ago(n.date) <= 30).sort((a, b) => ago(a.date) - ago(b.date));
     const soon = data.upcoming || [], budget = Math.max(4, rows - 3 - (soon.length ? soon.length + 1 : 0));
-    const nE = Math.min(shown.length, Math.floor(budget * 0.3)), nS = Math.min(stories.length, budget - nE);
-    cols.replaceChildren(); items = new Map(); rest = [];
+    const nE = Math.min(shown.length, Math.floor(budget * 0.3)), nS = Math.min(live.length, budget - nE);
+    cols.replaceChildren(); items = new Map(); rest = []; quiet = [];
     const make = (n, key, base, list) => {
       const b = el("button", `it ${n.type}`), txt = el("span", "t", n.label), dot = key === "news" ? el("i", "dot") : null; b.type = "button"; b.title = n.label; b.addEventListener("click", () => select(n.id));
       b.addEventListener("pointerenter", () => hover(n.id)); b.addEventListener("pointerleave", () => hover(null));
       if (dot) dot.style.setProperty("--d", (n.type === "story" ? 6 + Math.min(n.peak ?? n.size, 5) * 1.2 : 5 + n.score * 6).toFixed(1) + "px");
       b.append(txt);
       if (n.type === "indicator") b.append(el("small", "", fmt(n.value, n.unit)));
-      if (n.type === "story") {  // 며칠째, 맨 위로 올린 이야기는 이어진 지표의 7일 변화도(원인이라고 잇지 않는다: 같은 주에 일어난 일)
+      if (n.type === "story") {  // 며칠째, 맨 위로 올린 이야기는 이어진 지표의 7일 변화도(원인이라고 잇지 않는다: 같은 주에 일어난 일). 조용해진 이야기는 마지막 소식이 며칠 전인지
         const src = n.top && state.byId.get(n.moved_by), w = src && src.week, d = ago(n.date) + 1;
         const moved = w ? `${src.label} 7일 ${w.pct != null ? signed(w.pct) + "%" : signed(w.change) + "%p"} · ` : "";
-        b.append(el("small", "", `${moved}${d}일째`));
+        b.append(el("small", "", n.now === false ? `마지막 소식 ${ago(n.last)}일 전` : `${moved}${d}일째`));
       }
       if (n.type === "company") {  // 공시 · 고객은 회사에 딸린 것: 마디를 따로 두지 않고 개수만 적는다(내용은 눌러서 패널에서)
         const has = (k) => data.links.filter((l) => l.to === n.id && l.kind === k).length, f = has("filing"), c = has("customer");
@@ -562,7 +566,12 @@ async function draw() {
       });
     }
     nl.append(el("div", "sub", "기사 제목에서 크게 튄 이야기(지난 7일)"));
-    stories.forEach((n, i) => make(n, "news", i < nS, nl));  // pick으로 섞지 않는다: 순서가 곧 내용
+    live.forEach((n, i) => make(n, "news", i < nS, nl));  // pick으로 섞지 않는다: 순서가 곧 내용
+    fold = null;
+    if (still.length) {
+      fold = el("button", "more fold"); fold.type = "button"; fold.addEventListener("click", () => { open = !open; focus(); }); nl.append(fold);
+      still.forEach((n) => { make(n, "news", false, nl); quiet.push(n.id); });
+    }
     if (nE) nl.append(el("div", "sub", "위키백과에 오른 사건(지난 30일, 선이 있는 것)"));
     pick(shown.slice(0, nE), nE).forEach((n) => make(n, "news", true, nl));
     events.filter((n) => !shown.slice(0, nE).includes(n)).forEach((n) => { make(n, "news", false, nl); rest.push(n.id); });
@@ -618,12 +627,13 @@ async function draw() {
     lit = on; box.dataset.mode = mode;
     const cur = mode === "play" && state.beats[state.beat];
     for (const [id, t] of items) {
-      t.e.hidden = !(t.base || on.has(id));
+      t.e.hidden = !(t.base || on.has(id) || (open && quiet.includes(id)));
       t.e.classList.toggle("lit", on.has(id)); t.e.classList.toggle("on", id === picked); t.e.classList.toggle("now", !!cur && cur.ids.includes(id));
       t.e.style.transitionDelay = fresh.has(id) ? fresh.get(id) + "ms" : "";
     }
     const left = rest.filter((id) => !on.has(id)).length;
     if (more) { more.textContent = left ? `그 밖의 사건 ${left}개는 접어 둠` : ""; more.hidden = !left; }
+    if (fold) fold.textContent = open ? "조용해진 이야기 접기" : `조용해진 이야기 ${quiet.length}개(이번 주 새 소식 없음) 보기`;
     requestAnimationFrame(lay);
   }
   let wait = null;
