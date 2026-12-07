@@ -257,10 +257,10 @@ uv run onto watch add KLAC --note "equipment"   # also: watch remove KLAC, watch
 uv run onto refresh
 ```
 
-To keep it current, run the sync jobs once a day:
+To keep it current, run `flow-sync` every 15 minutes (FRED posts a release 20 to 40 minutes after it comes out, and daily series at different hours; `flock` skips a run while the last one is still going) and the other jobs once a day:
 
 ```cron
-40 6 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto flow-sync >> flow-sync.log 2>&1
+*/15 * * * * cd ~/market-knowledge-graph && flock -n /tmp/onto-flow-sync.lock ~/.local/bin/uv run onto flow-sync >> flow-sync.log 2>&1
 45 6 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto minutes-sync >> minutes-sync.log 2>&1
 50 6 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto news-sync >> news-sync.log 2>&1
 55 6 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto story-sync >> story-sync.log 2>&1

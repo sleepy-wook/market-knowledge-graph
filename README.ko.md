@@ -257,10 +257,10 @@ uv run onto watch add KLAC --note "equipment"   # also: watch remove KLAC, watch
 uv run onto refresh
 ```
 
-최신 상태를 유지하려면 동기화 작업을 하루에 한 번 돌린다.
+최신 상태를 유지하려면 `flow-sync`는 15분마다, 나머지 작업은 하루에 한 번 돌린다. FRED는 발표 20~40분 뒤에 값을 올리고, 일간 지표는 지표마다 올리는 시각이 다르다. `flock`은 앞 실행이 아직 돌고 있으면 그 차례를 건너뛴다.
 
 ```cron
-40 6 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto flow-sync >> flow-sync.log 2>&1
+*/15 * * * * cd ~/market-knowledge-graph && flock -n /tmp/onto-flow-sync.lock ~/.local/bin/uv run onto flow-sync >> flow-sync.log 2>&1
 45 6 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto minutes-sync >> minutes-sync.log 2>&1
 50 6 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto news-sync >> news-sync.log 2>&1
 55 6 * * * cd ~/market-knowledge-graph && ~/.local/bin/uv run onto story-sync >> story-sync.log 2>&1
