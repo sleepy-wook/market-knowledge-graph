@@ -35,7 +35,7 @@ Everything is public data. No scraping of news sites, and no article text is sto
 | Source | What is fetched | When | Needs |
 |---|---|---|---|
 | [SEC EDGAR](https://www.sec.gov/search-filings/edgar-application-programming-interfaces) | Ticker list, a company's filing index, Form 4 XML (insider trades), 8-K item codes, the latest 10-K | When you add a company | A User-Agent with contact details, which SEC requires. At most 8 requests a second |
-| [FRED](https://fred.stlouisfed.org) | Daily or monthly CSV for 8 series: Brent crude, CPI, energy CPI, policy rate, 2-year and 10-year yields, dollar index, unemployment | Daily | No key |
+| [FRED](https://fred.stlouisfed.org) | Daily or monthly CSV for 9 series: Brent crude, CPI, energy CPI, policy rate, 2-year and 10-year yields, dollar index, unemployment, and bitcoin (Coinbase data; FRED asks for the citation, which the site shows) | Daily | No key |
 | [ALFRED](https://alfred.stlouisfed.org) | The dates on which CPI and jobs figures were released | Daily | No key |
 | [Federal Reserve](https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm) | FOMC calendar, the text of each statement, and the minutes (released about three weeks after the meeting) | Daily | Nothing |
 | [Wikipedia Current events](https://en.wikipedia.org/wiki/Portal:Current_events) | One page of wikitext per day | Daily, one request every 6 seconds | A descriptive User-Agent |
@@ -187,16 +187,15 @@ The full definition is one file, [`sql/schema.sql`](sql/schema.sql). It is appli
 - A link from a Fed statement is alive only while the most recent statement still says it. If June's statement ties inflation to energy prices and September's does not, the line is gone from September on.
 - 10-K links come from the latest 10-K filed by that date.
 - Event links fade over a year, but a news event leaves the map after 120 days even with links. An event with no link disappears after 30 days, an 8-K after 90.
+- The news column puts this week's FOMC decision on top (from the Fed calendar, within 7 days). Stories follow: first those tied to a daily indicator that moved more than 1.5 times its usual 7-day move (the bitcoin story on the day bitcoin fell 27% in a week), shown next to that move without saying one caused the other, then the rest by their biggest day in the last week. Each story shows how many days it has been running. Wikipedia events stay visible only if they gained a link in the last 30 days; the rest are folded.
 - Node size is a score: (link weight + how far the indicator moved against its usual 91-day move + days since the last new fact) / 3. It is arithmetic over stored rows. The model only picks a strength of 1, 2 or 3 for each link, with the quote as its evidence.
 
 ## Daily questions
 
 Every morning `onto ask` stores three questions and answers in the `ask` table, and the site shows them. A visitor's click never calls a model.
 
-- Code picks the subjects by the numbers: a company (the one named in the biggest story, otherwise the one with the latest filing), the biggest story, and the indicator that moved the most.
-- The company question is always the same sentence, "<ticker> 지금 사도 돼요?" ("Can I buy <ticker> now?"), because that is what people actually ask. The model writes the other two questions.
+- Code picks the subjects by the numbers and fills in fixed sentences; the model does not write questions. (1) The daily indicator that moved most in the last 7 days: "비트코인이 일주일 새 27.4% 떨어졌던데 왜 그렇대요?" ("Bitcoin fell 27.4% in a week. Why, according to the sources?"). (2) The Fed: with a decision in the next 7 days, what the last statement said ahead of it; otherwise what the last statement was worried about. (3) The indicator with 10-K links that moved most: which companies said they are affected by it. A question with nothing to fill is skipped.
 - Claude Sonnet answers by calling three read-only tools over the public graph and the filing list, for up to six turns. Each call, its input and what it returned are stored and shown under the answer.
-- The buy question is never answered yes or no. The answer opens by saying so and lists four things to check before buying, each with a source.
 - Code then checks that every source URL and every link in the answer came back from a tool. An answer is dropped if it fails that check, has no source, or tells the reader to buy or sell or predicts a price. The word filter does not catch every phrasing.
 
 ## MCP tools

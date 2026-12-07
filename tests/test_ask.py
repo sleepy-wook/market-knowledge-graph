@@ -42,34 +42,48 @@ def cite_first_url(messages) -> dict:
     return text("정리하면 이렇다.\n" + json.dumps({"answer": "KLA는 11월 6일에 8-K를 냈다고 SEC 목록에 있다.", "sources": [got[0]["url"]]}, ensure_ascii=False))  # fmt: skip
 
 
-BUY = "KLAC 지금 사도 돼요?"
+Q = "기준금리 상단이 움직이면 영향받는다고 밝힌 회사는 어디예요?"
 
 
 @pytest.fixture
-def loaded(db, fake_fetch):
+def loaded(db, fake_fetch, monkeypatch):
+    """KLAC(공시 · 10-K)와, 소재 하나(질문 Q)로 고정한 그날의 질문."""
     add_company(db, "KLAC", fake_fetch, make_llm("customers_good"), date(2026, 11, 1))
+    s = {"id": "series:policy", "type": "exposure", "label": "기준금리 상단", "why": "", "question": Q}
+    monkeypatch.setattr(ask, "subjects", lambda g: [s])
     return db
 
 
-def test_subjects_are_picked_by_numbers():
-    node = lambda id, type, **k: {"id": id, "type": type, "label": id, "score": 0.5, "parts": {"move": 0.0}, **k}
+def test_questions_are_filled_in_by_code_from_the_numbers():
+    week = lambda move, change, pct=None: {"move": move, "change": change, "pct": pct}
+    ind = lambda id, label, w: {"id": id, "type": "indicator", "label": label, "week": w}
     g = {
         "nodes": [
-            node("story:1", "story", size=1.2), node("story:2", "story", size=3.4),
-            node("series:a", "indicator", parts={"move": 0.9}), node("series:b", "indicator", parts={"move": 0.2}),
-            node("company:1", "company", date="2026-11-01"), node("company:2", "company", date="2026-11-19"),
-            node("event:x", "event"),
-        ]
+            ind("series:btc", "비트코인", week(1.0, -16277.15, -27.4)), ind("series:y10", "10년물 국채 금리", week(0.52, 0.15)),
+            ind("series:dollar", "달러 지수", week(0.0, 0.0, 0.0)), ind("series:cpi", "소비자물가", None),
+            {"id": "fed", "type": "fed", "label": "연준"}, {"id": "company:1", "type": "company", "label": "KLAC"},
+        ],
+        "links": [{"from": "series:dollar", "to": "company:1", "kind": "exposure"}] * 2
+        + [{"from": "series:cpi", "to": "company:1", "kind": "exposure"}],
+        "upcoming": [{"kind": "fomc", "day": "2026-12-09", "title": "FOMC 결정", "url": "https://x"}],
     }  # fmt: skip
-    # 회사가 맨 앞(첫 질문 "사도 돼요?"). 이름이 나온 이야기가 없으면 공시가 가장 최근인 회사
-    assert [(s["type"], s["id"]) for s in ask.subjects(g)] == [("company", "company:2"), ("story", "story:2"), ("indicator", "series:a")]  # fmt: skip
-    # 이름이 나온 이야기가 있으면 그 이야기가 큰 회사(공시가 더 옛날이어도)
-    g["links"] = [
-        {"from": "story:1", "to": "company:2", "kind": "story"},
-        {"from": "story:2", "to": "company:1", "kind": "story"},
+    asked = lambda g: [(s["type"], s["question"]) for s in ask.subjects(g)]
+    assert asked(g) == [
+        ("move", "비트코인이 일주일 새 27.4% 떨어졌던데 왜 그렇대요?"),
+        ("fed", "12월 9일 FOMC 결정 앞두고, 지난번 연준 성명엔 뭐라고 나왔어요?"),
+        ("exposure", "달러 지수가 움직이면 영향받는다고 밝힌 회사는 어디예요?"),  # 둘 다 안 움직였으면 연결이 많은 쪽
     ]
-    assert ask.subjects(g)[0]["id"] == "company:1"
-    assert ask.subjects({"nodes": [node("event:x", "event")]}) == []
+    # 단위가 %인 지표는 %p, 받침 없으면 '가', 오르면 '올랐던데'. 7일 안 FOMC가 없으면 지난 성명이 걱정한 것
+    g["nodes"][0]["week"] = week(0.1, -800.0, -1.5)
+    g["upcoming"] = []
+    assert asked(g)[:2] == [
+        ("move", "10년물 국채 금리가 일주일 새 0.15%p 올랐던데 왜 그렇대요?"),
+        ("fed", "지난번 연준 성명에선 무엇을 걱정한다고 했어요?"),
+    ]
+    assert all("사도 돼" not in q for _, q in asked(g))  # 사도 되냐는 질문은 더 없다
+    # 움직임이 모두 0이면 ①, 연준 점이 없으면 ②, 10-K 연결이 없으면 ③을 건너뛴다
+    flat = {"nodes": [ind("series:dollar", "달러 지수", week(0.0, 0.0, 0.0)), ind("series:cpi", "소비자물가", None)], "links": []}
+    assert ask.subjects(flat) == []
 
 
 def test_an_answer_is_stored_with_its_steps_and_sources(loaded):
@@ -77,8 +91,8 @@ def test_an_answer_is_stored_with_its_steps_and_sources(loaded):
     out = ask.sync(loaded, chat, TODAY)
     assert (out["subjects"], out["stored"], out["rejected"], out["tokens"]) == (1, 1, 0, {"in": 200, "out": 20})
     [row] = ask.read(loaded)["items"]
-    # 회사 질문은 AI에게 묻지 않는다: 개미가 실제로 하는 말 그대로
-    assert (row["n"], row["subject"]["type"], row["question"], row["model"]) == (1, "company", BUY, "fake-model")
+    # 질문은 코드가 채운 문장 그대로(AI에게 묻지 않는다)
+    assert (row["n"], row["subject"]["type"], row["question"], row["model"]) == (1, "exposure", Q, "fake-model")
     said, called = row["steps"]
     assert said == {"text": "찾아본다"} and (called["tool"], called["input"]) == (
         "recent_filings",
@@ -86,13 +100,8 @@ def test_an_answer_is_stored_with_its_steps_and_sources(loaded):
     )
     assert called["output"][0]["filed"] == "2026-11-06" and row["sources"] == [called["output"][0]["url"]]
     assert row["answer"].startswith("KLA는") and "sec.gov" in row["sources"][0]
-    assert chat.calls[0][0] == ask.SYSTEM_BUY and chat.calls[0][1][0]["content"] == BUY
+    assert chat.calls[0][0] == ask.SYSTEM and chat.calls[0][1][0]["content"] == Q
     assert [t["name"] for t in chat.calls[0][2]] == ["find", "node", "recent_filings"]
-
-
-def test_story_and_indicator_questions_are_asked_like_a_retail_investor():
-    assert "개미" in ask.ASK and "해요체" in ask.ASK and "Do not ask what to buy or sell" in ask.ASK
-    assert "Never answer that" in ask.SYSTEM_BUY and "자료가 없어요" in ask.SYSTEM_BUY
 
 
 @pytest.mark.parametrize(
@@ -116,7 +125,7 @@ def test_an_answer_whose_links_no_tool_returned_is_dropped(loaded, final):
     assert (out["stored"], out["rejected"]) == (0, 1) and ask.read(loaded)["items"] == []
 
 
-# 출처를 옮긴 사실은 지나가야 한다(버리면 그날 사기 질문이 통째로 빠진다)
+# 출처를 옮긴 사실은 지나가야 한다(버리면 그날 질문이 통째로 빠진다)
 FACTS = [
     "살지 말지는 말하지 않을게요. 대신 사기 전에 볼 것을 모았어요.\n1. 최근에 있었던 일: 회사 두 곳과 계약했다고 공시했어요.",
     "KLAC 지금 사도 돼요?라는 질문에는 답하지 않아요.",
@@ -173,23 +182,6 @@ def test_public_api_shows_the_latest_day(loaded):
     ask.sync(loaded, script(use("recent_filings", ticker="KLAC", days=60), cite_first_url), TODAY)
     assert web.get("/ask").status_code == 404  # 질문 쪽은 첫 화면에 합쳤다
     body = web.get("/api/ask").json()
-    assert body["day"] == "2026-11-20" and [q["question"] for q in body["items"]] == [BUY]
+    assert body["day"] == "2026-11-20" and [q["question"] for q in body["items"]] == [Q]
     assert web.get("/api/ask?day=2026-11-19").json()["items"] == [] and web.get("/api/ask?day=x").status_code == 400
     assert not {"qty", "shares", "account"} & set(web.get("/api/ask").text.replace('"', " ").split())
-
-
-def test_other_questions_are_written_by_the_ai_in_its_own_words(loaded, monkeypatch):
-    s = {"id": "series:brent", "type": "indicator", "label": "브렌트유", "why": "", "links": []}
-    monkeypatch.setattr(ask, "subjects", lambda g: [s])
-    chat = script(
-        text('{"question": "유가 오르면 어떤 회사가 영향받아요?"}'),
-        use("recent_filings", ticker="KLAC"),
-        cite_first_url,
-    )
-    assert ask.sync(loaded, chat, TODAY)["stored"] == 1
-    assert chat.calls[0][1][0]["content"].startswith(ask.ASK) and chat.calls[1][0] == ask.SYSTEM
-    assert ask.read(loaded)["items"][0]["question"] == "유가 오르면 어떤 회사가 영향받아요?"
-    # 사라 · 팔아라를 묻는 질문은 쓰지 않는다
-    monkeypatch.setattr(ask, "subjects", lambda g: [s | {"id": "series:y10"}])
-    out = ask.sync(loaded, script(text('{"question": "금리 오르는데 지금 사도 돼요?"}')), date(2026, 11, 21))
-    assert (out["stored"], out["rejected"]) == (0, 1)

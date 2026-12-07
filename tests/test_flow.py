@@ -78,6 +78,13 @@ def test_c4_a_cpi_release_with_a_missing_month_is_still_an_event(db, chain):
     assert flow.cpi_title(nov, Decimal(110), None, None) == "11월 소비자물가 발표 (전월 · 1년 전 값이 없음)"
 
 
+def test_c6_bitcoin_comes_daily_from_fred_with_its_source(db, chain):
+    s = db.execute("SELECT name, unit, source FROM series WHERE id = 'btc'").fetchone()
+    assert (s["name"], s["unit"], s["source"]) == ("비트코인", "달러", "Coinbase")  # 출처 표기가 FRED의 조건
+    btc = next(x for x in flow.read(db, since=SINCE)["series"] if x["id"] == "btc")
+    assert btc["points"][-1] == [date(2026, 12, 5), Decimal("43063.24")]  # 일간: 그날 알려진다
+
+
 def test_c5_a_fed_release_without_a_rate_decision_is_not_a_meeting(db, fake_fetch):
     other = flow.FOMC_URL.format(ymd="20260822")  # 예: 2025-08-22 장기 목표 · 정책 전략 성명 개정 발표
 

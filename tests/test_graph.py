@@ -159,3 +159,43 @@ def test_a7_a_linked_news_event_leaves_after_120_days_with_its_lines(db, world):
     assert WAR in nodes and (WAR, "series:brent", "article") in links
     nodes, links = at(db, "2026-06-29")
     assert WAR not in nodes and not [k for k in links if WAR in k[:2]]
+
+
+def a_story(db, lead: str, opened: str, counts: dict[str, int], base: int = 9) -> str:
+    """이야기 하나: 낱말 lead, 생긴 날, 날마다 센 건수(줄도 그날마다 하나)."""
+    sid = db.execute(
+        "INSERT INTO story (lead, terms, opened, base) VALUES (%s, %s, %s, %s) RETURNING id", (lead, [lead], opened, base)
+    ).fetchone()["id"]
+    for day, n in counts.items():
+        db.execute("INSERT INTO term_day (term, day, n) VALUES (%s, %s, %s)", (lead, day, n))
+        db.execute(
+            "INSERT INTO story_line (story_id, day, title, headline, source, url, n) VALUES (%s, %s, %s, %s, 'x.com', %s, %s)",
+            (sid, day, f"{lead} 이야기", f"{lead.title()} news", f"https://x.com/{lead}/{day}", n),
+        )
+    return f"story:{sid}"
+
+
+def test_a8_a_story_tied_to_an_indicator_that_moved_this_week_goes_on_top(db, world):
+    btc = a_story(db, "bitcoin", "2026-12-02", {"2026-12-02": 20, "2026-12-03": 30})
+    big = a_story(db, "openai", "2026-12-01", {"2026-12-02": 90})  # 더 크게 튀었지만 이어진 지표가 없다
+    old = a_story(db, "crypto", "2026-11-20", {"2026-11-25": 30}, base=4)  # 지난 7일 제목이 없다
+    nodes, links = at(db, "2026-12-03")
+    week = nodes["series:btc"]["week"]
+    # 11-26 60,665.63 → 12-03 52,950.06(녹화한 FRED 값): 평소 7일 움직임의 1.5배를 넘는다
+    assert week["change"] == -7715.57 and week["pct"] == -12.7 and week["move"] >= graph.MOVED
+    assert (btc, "series:btc", "story") in links and links[(btc, "series:btc", "story")]["match"] == "bitcoin"
+    assert (nodes[btc]["top"], nodes[btc]["moved"], nodes[btc]["moved_by"]) == (True, week["move"], "series:btc")
+    assert nodes[big]["peak"] > nodes[btc]["peak"] and not nodes[big]["top"] and nodes[big]["moved"] == 0
+    assert (old, "series:btc", "story") in links and not nodes[old]["top"] and nodes[old]["peak"] == 0
+    assert nodes["series:cpi"]["week"] is None  # 월간 지표는 7일 움직임을 재지 않는다
+    assert nodes["series:y2"]["week"]["pct"] is None  # 단위가 %인 지표는 %p(변화)만
+
+
+def test_a9_only_the_schedule_of_the_next_seven_days_is_on_the_map(db, world):
+    db.execute("DELETE FROM upcoming")
+    db.execute("INSERT INTO upcoming (kind, day, title, url) VALUES ('fomc', '2026-12-09', 'FOMC 결정', %s)",
+               (flow.FOMC_CALENDAR,))  # fmt: skip
+    soon = lambda day: graph.read(db, date.fromisoformat(day), today=TODAY)["upcoming"]
+    assert soon("2026-12-03") == [{"kind": "fomc", "day": date(2026, 12, 9), "title": "FOMC 결정", "url": flow.FOMC_CALENDAR}]
+    assert soon("2026-12-01") == []  # 8일 뒤는 아직
+    assert soon("2026-12-09")[0]["day"] == date(2026, 12, 9)  # 그날도 실린다

@@ -47,7 +47,7 @@ html, body { background: var(--deep); height: 100%; overflow: hidden; }
 .it.company { border-color: rgba(169, 200, 255, .42); background: rgba(169, 200, 255, .08); border-radius: 12px; padding: 8px 11px; }
 .it.listed { border-color: rgba(157, 185, 238, .22); background: none; border-radius: 999px; padding: 2px 12px; }
 .it[hidden] { display: none; }
-.it.story { color: #ffcf8f; } .it.event { color: #ffb8a3; }
+.it.story { color: #ffcf8f; } .it.event { color: #ffb8a3; } a.it.soon { color: #f6dc8f; text-decoration: none; }
 .it.fed { color: #ffd77a; font: 600 14.5px/1.5 var(--serif); } .it.indicator { color: #f6e3a6; font: 600 14px/1.5 var(--serif); }
 .it small { flex: 0 0 auto; font: 400 12px var(--sans); color: var(--dim); font-variant-numeric: tabular-nums; } 
 .it.company { color: #d6e4ff; font: 600 17.5px/1.4 var(--serif); } .it.listed { color: #9db9ee; font-weight: 600; }
@@ -525,9 +525,13 @@ async function draw() {
     const rank = new Map([...inds, ...firms, ...listed].map((n, i) => [n.id, i])), says = (n) => { const l = data.links.find((l) => l.from === n.id && rank.has(l.to)); return l ? rank.get(l.to) : 999; };
     const rows = Math.max(5, Math.floor((box.clientHeight - (thin ? 30 : 48)) / (thin ? 19.5 : 22.4)));
     const pick = (list, n) => list.slice(0, n).sort((a, b) => says(a) - says(b) || b.score - a.score).concat(list.slice(n));  // 보이는 것은 자기가 가리키는 마디 차례로: 선이 덜 엇갈린다
-    // 이야기는 지난 7일 중 가장 크게 튄 정도(peak) 순: 선이 있는지로는 줄 세우지 않는다(이을 지표가 없는 큰 일이 밀리지 않게)
-    const events = by("event").sort((a, b) => tied.has(b.id) - tied.has(a.id) || b.score - a.score), stories = by("story").sort((a, b) => (b.peak ?? b.size) - (a.peak ?? a.size));
-    const nS = Math.min(stories.length, Math.max(4, Math.round(rows * 0.5))), nE = Math.max(0, rows - nS - 3);
+    // 이야기: 이어진 지표가 이번 주 크게 움직인 것(top)이 맨 위, 그다음 지난 7일 중 가장 크게 튄 정도(peak) 순
+    const stories = by("story").sort((a, b) => (b.top === true) - (a.top === true) || (b.peak ?? b.size) - (a.peak ?? a.size));
+    // 위키백과 사건: 지난 30일 안에 선이 이어진 것만 펼친다(최근 것부터). 나머지는 접어 둔 개수로만
+    const ago = (d) => Math.round((Date.parse(data.asof) - Date.parse(d)) / 864e5), events = by("event");
+    const shown = events.filter((n) => tied.has(n.id) && ago(n.date) <= 30).sort((a, b) => ago(a.date) - ago(b.date));
+    const soon = data.upcoming || [], budget = Math.max(4, rows - 3 - (soon.length ? soon.length + 1 : 0));
+    const nE = Math.min(shown.length, Math.floor(budget * 0.3)), nS = Math.min(stories.length, budget - nE);
     cols.replaceChildren(); items = new Map(); rest = [];
     const make = (n, key, base, list) => {
       const b = el("button", `it ${n.type}`), txt = el("span", "t", n.label), dot = key === "news" ? el("i", "dot") : null; b.type = "button"; b.title = n.label; b.addEventListener("click", () => select(n.id));
@@ -535,6 +539,11 @@ async function draw() {
       if (dot) dot.style.setProperty("--d", (n.type === "story" ? 6 + Math.min(n.peak ?? n.size, 5) * 1.2 : 5 + n.score * 6).toFixed(1) + "px");
       b.append(txt);
       if (n.type === "indicator") b.append(el("small", "", fmt(n.value, n.unit)));
+      if (n.type === "story") {  // 며칠째, 맨 위로 올린 이야기는 이어진 지표의 7일 변화도(원인이라고 잇지 않는다: 같은 주에 일어난 일)
+        const src = n.top && state.byId.get(n.moved_by), w = src && src.week, d = ago(n.date) + 1;
+        const moved = w ? `${src.label} 7일 ${w.pct != null ? signed(w.pct) + "%" : signed(w.change) + "%p"} · ` : "";
+        b.append(el("small", "", `${moved}${d}일째`));
+      }
       if (n.type === "company") {  // 공시 · 고객은 회사에 딸린 것: 마디를 따로 두지 않고 개수만 적는다(내용은 눌러서 패널에서)
         const has = (k) => data.links.filter((l) => l.to === n.id && l.kind === k).length, f = has("filing"), c = has("customer");
         if (f || c) b.append(el("small", "", [f && `공시 ${f}`, c && `고객 ${c}`].filter(Boolean).join(", ")));
@@ -543,10 +552,20 @@ async function draw() {
       list.append(b); items.set(n.id, { e: b, dot, col: key, base });
     };
     const news = el("section", "col news"), nh = el("h2", "", "최근 뉴스"), nl = el("div", "list"); nh.append(el("small", "", `사건 ${events.length}, 이야기 ${stories.length}`)); news.append(nh, nl);
+    if (soon.length) {  // 이번 주 일정: 연준 일정 페이지로 가는 줄(지도의 점은 아니다)
+      nl.append(el("div", "sub", "이번 주 일정"));
+      soon.forEach((u) => {
+        const a = el("a", "it soon"), d = new Date(u.day + "T00:00:00Z"), left = -ago(u.day);
+        a.href = u.url; a.target = "_blank"; a.rel = "noopener";
+        a.append(el("span", "t", `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일(${"일월화수목금토"[d.getUTCDay()]}) ${u.title}`), el("small", "", left ? `${left}일 뒤` : "오늘"));
+        nl.append(a);
+      });
+    }
     nl.append(el("div", "sub", "기사 제목에서 크게 튄 이야기(지난 7일)"));
-    stories.forEach((n, i) => make(n, "news", i < nS, nl));  // pick으로 섞지 않는다: 크기 순서가 곧 내용
-    nl.append(el("div", "sub", "위키백과에 오른 사건"));
-    pick(events, nE).forEach((n, i) => { make(n, "news", i < nE, nl); if (i >= nE) rest.push(n.id); });
+    stories.forEach((n, i) => make(n, "news", i < nS, nl));  // pick으로 섞지 않는다: 순서가 곧 내용
+    if (nE) nl.append(el("div", "sub", "위키백과에 오른 사건(지난 30일, 선이 있는 것)"));
+    pick(shown.slice(0, nE), nE).forEach((n) => make(n, "news", true, nl));
+    events.filter((n) => !shown.slice(0, nE).includes(n)).forEach((n) => { make(n, "news", false, nl); rest.push(n.id); });
     more = el("div", "more"); nl.append(more);
     const side = el("section", "col side"), ih = el("h2", "", "지표"), il = el("div", "list ind"), ch = el("h2", "", "회사"), cl = el("div", "list co");
     ih.append(el("small", "", `${by("indicator").length}개와 연준`)); ch.append(el("small", "", `지켜보는 ${firms.length}곳`));

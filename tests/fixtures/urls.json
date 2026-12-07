@@ -19,6 +19,7 @@
  "https://fred.stlouisfed.org/graph/fredgraph.csv?id=CPIAUCSL&cosd=2024-01-01": "flow/CPIAUCSL.csv",
  "https://fred.stlouisfed.org/graph/fredgraph.csv?id=CPIENGSL&cosd=2024-01-01": "flow/CPIENGSL.csv",
  "https://fred.stlouisfed.org/graph/fredgraph.csv?id=UNRATE&cosd=2024-01-01": "flow/UNRATE.csv",
+ "https://fred.stlouisfed.org/graph/fredgraph.csv?id=CBBTCUSD&cosd=2024-01-01": "flow/CBBTCUSD.csv",
  "https://alfred.stlouisfed.org/release/downloaddates?rid=10&ff=txt": "flow/cpi_release_dates.txt",
  "https://alfred.stlouisfed.org/release/downloaddates?rid=50&ff=txt": "flow/jobs_release_dates.txt",
  "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm": "flow/fomc_calendar.html",

@@ -1,6 +1,6 @@
 """원인 사슬 타임라인: 지표 · 사건 · 주장을 넣고, 어느 날짜 기준으로든 '그날까지 알려진 것'만 읽는다.
 
-  지표  FRED 공개 CSV(키 없음). 원자료는 EIA · BLS · 연준의 공공 자료
+  지표  FRED 공개 CSV(키 없음). 원자료는 EIA · BLS · 연준의 공공 자료와 Coinbase(비트코인, 출처 표기)
   사건  연준 성명(fomc) · 물가 발표(cpi) · 뉴스(news: 손으로 넣은 것과 news.py가 고른 것. 제목 + 링크만)
   주장  출처가 말한 "A → B". 연준 성명에서는 AI가 뽑되, 이미 있는 점끼리만 잇고 인용문이 원문에 그대로 있을 때만 받는다
         코드가 만드는 주장(extracted_by 'rule'): 연준법 2A조(지표 → 연준법) · 성명의 결정 문장(연준 → 기준금리)
@@ -62,6 +62,8 @@ SERIES = {
     "y10": ("DGS10", "10년물 국채 금리", "%", "연준 H.15", None, False),
     "dollar": ("DTWEXBGS", "달러 지수", "지수", "연준 H.10", None, False),
     "unrate": ("UNRATE", "실업률", "%", "BLS", 50, False),
+    # FRED의 비트코인은 Coinbase 자료라 출처 표기가 조건(copyrighted: citation required)
+    "btc": ("CBBTCUSD", "비트코인", "달러", "Coinbase", None, False),
 }
 YOY = {k for k, v in SERIES.items() if v[5]}
 

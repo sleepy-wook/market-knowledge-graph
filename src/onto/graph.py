@@ -23,6 +23,9 @@ NEWS_DAYS = 120  # 선이 있는 뉴스 사건이 그래프에 남는 기간(365
 LOOSE_DAYS = 30  # 선이 없는 뉴스 사건이 남는 기간
 VIEW_START = date(2026, 1, 1)  # 화면 시간 띠의 왼쪽 끝(자료는 flow.START부터 있다)
 BIG_STORY = 5  # 이야기의 크기(평소의 몇 배)가 이만큼이면 움직임 1
+WEEK = 7  # 일간 지표의 짧은 움직임을 재는 기간(날). 월간 지표는 재지 않는다
+MOVED = 0.5  # 7일 움직임이 이만큼(평소 7일 움직임의 1.5배)이면 그 지표와 이어진 이야기를 맨 위로
+SOON = 7  # asof부터 이만큼(날) 안의 일정(FOMC)을 지도 맨 위에
 FILING_DAYS = 90  # 회사 공시 속보(8-K)가 남는 기간
 # 8-K 항목 번호 → 점 이름(앞에 있는 것이 먼저). 주총 표결(5.07)과 첨부(9.01)만 있는 공시는 점이 되지 않는다
 FILING_ITEMS = {"2.02": "실적 발표", "2.01": "인수 · 매각", "1.01": "중요 계약", "5.02": "임원 교체"}
@@ -51,6 +54,7 @@ STORY_WORDS = {
     "fed": {"fed", "federal reserve", "fomc", "fed hikes", "fed cuts", "rate hike", "rate cut"},
     "series:unrate": {"jobs report", "payrolls", "unemployment", "jobless claims"},
     "series:dollar": {"dollar index", "dxy"},
+    "series:btc": {"bitcoin", "crypto", "cryptocurrency", "btc"},
 }
 
 
@@ -64,22 +68,22 @@ def _value(points: list, d: date):
     return v
 
 
-def _scale(points: list, asof: date) -> float:
-    """평소 움직임: 그날까지 30일마다 잰 SPAN일 변화 크기의 평균. 잰 것이 6개가 안 되면 0(움직임을 매기지 않는다)."""
+def _scale(points: list, asof: date, span: int = SPAN, step: int = 30) -> float:
+    """평소 움직임: 그날까지 step일마다 잰 span일 변화 크기의 평균. 잰 것이 6개가 안 되면 0(움직임을 매기지 않는다)."""
     if not points:
         return 0.0
-    moves, t = [], points[0][0] + timedelta(days=SPAN)
+    moves, t = [], points[0][0] + timedelta(days=span)
     while t <= asof:
-        a, b = _value(points, t - timedelta(days=SPAN)), _value(points, t)
+        a, b = _value(points, t - timedelta(days=span)), _value(points, t)
         if a is not None and b is not None:
             moves.append(abs(b - a))
-        t += timedelta(days=30)
+        t += timedelta(days=step)
     return sum(moves) / len(moves) if len(moves) >= 6 else 0.0
 
 
-def _move(points: list, a: date, b: date, asof: date) -> float:
-    """a에서 b까지 움직인 폭을 평소 움직임의 BIG_MOVE배로 나눈 것(0~1)."""
-    va, vb, scale = _value(points, a), _value(points, b), _scale(points, asof)
+def _move(points: list, a: date, b: date, asof: date, span: int = SPAN, step: int = 30) -> float:
+    """a에서 b까지 움직인 폭을 평소 span일 움직임의 BIG_MOVE배로 나눈 것(0~1)."""
+    va, vb, scale = _value(points, a), _value(points, b), _scale(points, asof, span, step)
     if va is None or vb is None or not scale:
         return 0.0
     return min(1.0, abs(vb - va) / (scale * BIG_MOVE))
@@ -88,8 +92,10 @@ def _move(points: list, a: date, b: date, asof: date) -> float:
 def read(conn, asof: date | None = None, today: date | None = None) -> dict:
     """asof(기본: 오늘)의 그래프.
     {"asof", "first", "last", "nodes": [{"id", "type", "label", "score", "parts": {"links", "move", "recent"}, ...}],
+     "upcoming": [{"kind", "day", "title", "url"}](asof부터 SOON일 안의 일정),
      "links": [{"from", "to", "kind", "strength", "pull"(세기 × 흐림), "stated", "quote", "verified", "source", "url"}]}
-    type: indicator · fed · event · company · listed(이야기 제목에 이름이 나온 상장사. 공시는 받지 않았다) · customer · filing(8-K) · story(낱말 묶음: size · peak · n · base · tickers · spark · lines).
+    type: indicator · fed · event · company · listed(이야기 제목에 이름이 나온 상장사. 공시는 받지 않았다) · customer · filing(8-K) · story(낱말 묶음: size · peak · n · base · tickers · spark · lines · moved · moved_by · top).
+    지표의 week: 일간 지표의 지난 WEEK일 {move(0~1), change, pct}, 월간 지표는 None.
     kind: fed(성명: AI가 뽑은 원인 · 결정 문장 · 지표 이름이 나온 문장) · law(연준법 2A조의 목표) · article(기사 · 사건 목록) · customer · exposure(10-K) · filing(이 회사의 공시)
           · story(이야기의 낱말이 지표 이름이거나 이야기에 붙은 회사가 그래프의 회사. "match"에 그 낱말 · 티커).
     수량 · 금액 · 계좌는 나가지 않는다(계획은 '계획 있는 종목' 표시만)."""
@@ -109,10 +115,18 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
             continue
         before = _value(pts, asof - timedelta(days=SPAN))
         year = [p for p in pts if p[0] > asof - timedelta(days=365)]
+        week = None  # 일간 지표만: 지난 WEEK일 움직임(0~1), 그 변화와 %(단위가 %인 지표는 %p라 % 없음)
+        if not flow.SERIES.get(s["id"], (None,) * 5)[4]:
+            ago = _value(pts, asof - timedelta(days=WEEK))
+            if ago is not None:
+                week = {"move": round(_move(pts, asof - timedelta(days=WEEK), asof, asof, WEEK, WEEK), 3),
+                        "change": round(now - ago, 2),
+                        "pct": None if s["unit"] == "%" or not ago else round((now / ago - 1) * 100, 1)}  # fmt: skip
         nodes["series:" + s["id"]] = {
             "type": "indicator", "label": s["name"], "value": now, "unit": s["unit"],
             "change": None if before is None else round(now - before, 2),
             "usual": round(_scale(pts, asof), 4),  # 평소 SPAN일 움직임(0이면 아직 잴 수 없음)
+            "week": week,
             "spark": [[k, v] for k, v in year[:: max(1, len(year) // 60)]],
             "source": s["source"], "url": s["url"],
         }  # fmt: skip
@@ -213,6 +227,11 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
             said = match if to in STORY_WORDS else [nodes[to].get("name", s["lead"]).split()[0].lower()]
             x = ([x for x in s["lines"] if any(w in x["headline"].lower() for w in said)] or s["lines"])[-1]
             link(ref, to, "story", 1, 1, x["day"], x["headline"], True, x["source"], x["url"], match=match[0])
+        # 움직인 이야기: 지난 7일 제목이 있고(peak > 0), 이어진 일간 지표 중 7일 움직임이 가장 큰 것(원인이라고 잇지 않는다)
+        moved = max(((nodes[to]["week"]["move"], to) for to, match in ends
+                     if match and to.startswith("series:") and to in nodes and nodes[to].get("week")), default=(0.0, None))  # fmt: skip
+        nodes[ref]["moved"], nodes[ref]["moved_by"] = moved if s["peak"] > 0 else (0.0, None)
+        nodes[ref]["top"] = s["peak"] > 0 and moved[0] >= MOVED
 
     # 선: 10-K. 회사마다 그날 기준 가장 최근 10-K에서 뽑은 것만
     for table in ("relation", "exposure"):
@@ -297,8 +316,13 @@ def read(conn, asof: date | None = None, today: date | None = None) -> dict:
         recent = max(0.0, 1 - (asof - max(facts)).days / RECENT_DAYS) if facts else 0.0
         n["parts"] = {"links": round(connected, 3), "move": round(move, 3), "recent": round(recent, 3)}
         n["score"] = round((connected + move + recent) / 3, 3)
+    soon = conn.execute(
+        "SELECT kind, day, title, url FROM upcoming WHERE day >= %s AND day <= %s ORDER BY day, kind",
+        (asof, asof + timedelta(days=SOON)),
+    ).fetchall()
     return {
         "asof": asof, "first": max(VIEW_START, oldest or VIEW_START), "last": today,
         "nodes": [{"id": ref, **n} for ref, n in nodes.items()],
         "links": out_links,
+        "upcoming": [dict(r) for r in soon],
     }  # fmt: skip
